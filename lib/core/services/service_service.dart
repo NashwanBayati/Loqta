@@ -1,0 +1,327 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import '../models/service.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'dart:io';
+import 'discover_ranking_service.dart';
+import 'image_compression_service.dart';
+
+class ServiceService {
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  CollectionReference<Map<String, dynamic>> get _servicesRef =>
+      _firestore.collection('services');
+
+  Stream<List<Service>> streamServices() {
+    return _servicesRef
+        .orderBy('postedAt', descending: true)
+        .snapshots()
+        .map((snapshot) {
+      return snapshot.docs.map((doc) {
+        final data = doc.data();
+        final rawPostedAt = data['postedAt'];
+
+        DateTime postedAt = DateTime.now();
+        if (rawPostedAt is Timestamp) {
+          postedAt = rawPostedAt.toDate();
+        } else if (rawPostedAt is String) {
+          postedAt = DateTime.tryParse(rawPostedAt) ?? DateTime.now();
+        }
+
+        final rawBoostUntil = data['boostUntil'];
+        DateTime? boostUntil;
+        if (rawBoostUntil is Timestamp) {
+          boostUntil = rawBoostUntil.toDate();
+        } else if (rawBoostUntil is String) {
+          boostUntil = DateTime.tryParse(rawBoostUntil);
+        }
+
+        return Service(
+          id: (data['id'] as String?) ?? doc.id,
+          ownerId: (data['ownerId'] as String?) ?? '',
+          images: (data['images'] as List<dynamic>?)?.cast<String>() ?? [],
+          title: (data['title'] as String?) ?? '',
+          description: (data['description'] as String?) ?? '',
+          name: (data['name'] as String?) ?? '',
+          city: (data['city'] as String?) ?? '',
+          age: (data['age'] as num?)?.toInt() ?? 0,
+          experienceYears: (data['experienceYears'] as num?)?.toInt() ?? 0,
+          contact: (data['contact'] as String?) ?? '',
+          hasTeam: (data['hasTeam'] as bool?) ?? false,
+          hasCar: (data['hasCar'] as bool?) ?? false,
+          salary: (data['salary'] as String?) ?? '',
+          locationSource: (data['locationSource'] as String?),
+          locationLat: (data['locationLat'] as num?)?.toDouble(),
+          locationLng: (data['locationLng'] as num?)?.toDouble(),
+          discoverThumbUrl: (data['discoverThumbUrl'] as String?),
+          postedAt: postedAt,
+          isFavorite: (data['isFavorite'] as bool?) ?? false,
+          isLiked: (data['isLiked'] as bool?) ?? false,
+          savedBy: (data['savedBy'] as List<dynamic>?)?.cast<String>() ??
+              (data['likedBy'] as List<dynamic>?)?.cast<String>() ??
+              const [],
+          likedBy:
+              (data['likedBy'] as List<dynamic>?)?.cast<String>() ?? const [],
+          likeCount: (data['likeCount'] as num?)?.toInt() ??
+              ((data['likedBy'] as List<dynamic>?)?.length ?? 0),
+          viewCount: (data['viewCount'] as num?)?.toInt() ?? 0,
+          relevanceScore: (data['relevanceScore'] as num?)?.toDouble() ?? 50,
+          freshnessScore: (data['freshnessScore'] as num?)?.toDouble() ?? 100,
+          qualityScore: (data['qualityScore'] as num?)?.toDouble() ?? 0,
+          engagementScore: (data['engagementScore'] as num?)?.toDouble() ?? 0,
+          ratingScore: (data['ratingScore'] as num?)?.toDouble() ?? 0,
+          discoverScore: (data['discoverScore'] as num?)?.toDouble() ?? 0,
+          isBoosted: (data['isBoosted'] as bool?) ?? false,
+          boostUntil: boostUntil,
+        );
+      }).toList();
+    });
+  }
+
+  Future<void> createService(Service service) async {
+    final doc = _servicesRef.doc();
+    final now = DateTime.now();
+    final relevanceScore = 50.0;
+    final freshnessScore = DiscoverRankingService.freshnessScore(now);
+    final qualityScore = DiscoverRankingService.qualityScore(
+      imageCount: service.images.length,
+      description: service.description,
+      hasCity: service.city.trim().isNotEmpty,
+      hasBrandOrName: service.name.trim().isNotEmpty,
+    );
+    final engagementScore = DiscoverRankingService.engagementScore(
+      viewCount: 0,
+      likeCount: 0,
+      savedCount: 0,
+    );
+    final ratingScore = DiscoverRankingService.ratingScore(
+      ratingAvg: 0,
+      reviewCount: 0,
+    );
+    final discoverScore = DiscoverRankingService.discoverScore(
+      relevance: relevanceScore,
+      freshness: freshnessScore,
+      quality: qualityScore,
+      engagement: engagementScore,
+      rating: ratingScore,
+    );
+
+    // --- NEU: Upload Bilder zu Firebase Storage und speichere Download-URLs ---
+    List<String> uploadedImageUrls = [];
+    String discoverThumbUrl = '';
+    if (service.images.isNotEmpty && service.ownerId.isNotEmpty) {
+      for (int i = 0; i < service.images.length; i++) {
+        final localPath = service.images[i];
+        final file = File(localPath);
+        if (await file.exists()) {
+          final fileName = 'service_${doc.id}_$i.jpg';
+          final downloadUrl = await _uploadImageToStorage(
+            localPath: localPath,
+            storagePath: 'services/${service.ownerId}/${doc.id}/$fileName',
+            tempTag: 'service_${doc.id}_$i',
+          );
+          uploadedImageUrls.add(downloadUrl);
+
+          if (i == 0) {
+            discoverThumbUrl = await _uploadDiscoverThumbnailToStorage(
+              localPath: localPath,
+              storagePath:
+                  'services/${service.ownerId}/${doc.id}/service_${doc.id}_thumb.jpg',
+              tempTag: 'service_${doc.id}_thumb',
+            );
+          }
+        }
+      }
+    }
+
+    await doc.set({
+      'id': doc.id,
+      'categoryId': service.categoryId,
+      'ownerId': service.ownerId,
+      'images': uploadedImageUrls,
+      'title': service.title,
+      'description': service.description,
+      'name': service.name,
+      'city': service.city,
+      'age': service.age,
+      'experienceYears': service.experienceYears,
+      'contact': service.contact,
+      'hasTeam': service.hasTeam,
+      'hasCar': service.hasCar,
+      'salary': service.salary,
+      'locationSource': service.locationSource,
+      'locationLat': service.locationLat,
+      'locationLng': service.locationLng,
+      'discoverThumbUrl': discoverThumbUrl,
+      'savedBy': const <String>[],
+      'likedBy': const <String>[],
+      'likeCount': 0,
+      'viewCount': 0,
+      'relevanceScore': relevanceScore,
+      'freshnessScore': freshnessScore,
+      'qualityScore': qualityScore,
+      'engagementScore': engagementScore,
+      'ratingScore': ratingScore,
+      'discoverScore': discoverScore,
+      'isBoosted': false,
+      'boostUntil': null,
+      'hasNewLikesForSeller': false,
+      'postedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> updateService(Service service) async {
+    final doc = _servicesRef.doc(service.id);
+
+    final List<String> imageUrls = [];
+    String discoverThumbUrl = service.discoverThumbUrl ?? '';
+    for (int i = 0; i < service.images.length; i++) {
+      final path = service.images[i];
+      if (path.startsWith('http')) {
+        imageUrls.add(path);
+        if (i == 0 && discoverThumbUrl.isEmpty) {
+          discoverThumbUrl = path;
+        }
+        continue;
+      }
+
+      final file = File(path);
+      if (await file.exists()) {
+        final fileName = 'service_${service.id}_$i.jpg';
+        final downloadUrl = await _uploadImageToStorage(
+          localPath: path,
+          storagePath: 'services/${service.ownerId}/${service.id}/$fileName',
+          tempTag: 'service_${service.id}_$i',
+        );
+        imageUrls.add(downloadUrl);
+
+        if (i == 0) {
+          discoverThumbUrl = await _uploadDiscoverThumbnailToStorage(
+            localPath: path,
+            storagePath:
+                'services/${service.ownerId}/${service.id}/service_${service.id}_thumb.jpg',
+            tempTag: 'service_${service.id}_thumb',
+          );
+        }
+      }
+    }
+
+    await doc.update({
+      'images': imageUrls,
+      'title': service.title,
+      'description': service.description,
+      'name': service.name,
+      'city': service.city,
+      'age': service.age,
+      'experienceYears': service.experienceYears,
+      'contact': service.contact,
+      'hasTeam': service.hasTeam,
+      'hasCar': service.hasCar,
+      'salary': service.salary,
+      'locationSource': service.locationSource,
+      'locationLat': service.locationLat,
+      'locationLng': service.locationLng,
+      'discoverThumbUrl': discoverThumbUrl,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<String> _uploadImageToStorage({
+    required String localPath,
+    required String storagePath,
+    required String tempTag,
+  }) async {
+    PreparedUploadImage? prepared;
+
+    try {
+      prepared = await ImageCompressionService.prepareForUpload(
+        localPath,
+        tempTag: tempTag,
+      );
+
+      final ref = FirebaseStorage.instance.ref().child(storagePath);
+      await ref.putFile(prepared.file);
+      return await ref.getDownloadURL();
+    } on FirebaseException catch (e) {
+      throw Exception(_mapStorageExceptionToMessage(e));
+    } finally {
+      if (prepared?.shouldDelete == true) {
+        try {
+          await prepared!.file.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<String> _uploadDiscoverThumbnailToStorage({
+    required String localPath,
+    required String storagePath,
+    required String tempTag,
+  }) async {
+    PreparedUploadImage? prepared;
+
+    try {
+      prepared = await ImageCompressionService.prepareForDiscoverThumbnail(
+        localPath,
+        tempTag: tempTag,
+      );
+
+      final ref = FirebaseStorage.instance.ref().child(storagePath);
+      await ref.putFile(prepared.file);
+      return await ref.getDownloadURL();
+    } on FirebaseException catch (e) {
+      throw Exception(_mapStorageExceptionToMessage(e));
+    } finally {
+      if (prepared?.shouldDelete == true) {
+        try {
+          await prepared!.file.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  String _mapStorageExceptionToMessage(FirebaseException e) {
+    final code = e.code;
+    final lowerMessage = (e.message ?? '').toLowerCase();
+    final lowerDetails = e.toString().toLowerCase();
+
+    final isBillingDisabled = lowerMessage.contains('billing account') ||
+        lowerMessage.contains('state closed') ||
+        lowerDetails.contains('billing account') ||
+        lowerDetails.contains('httpresult: 402');
+    final isUnknownStorageFailure =
+        code == 'unknown' || lowerMessage.contains('unknown error');
+
+    if (isBillingDisabled) {
+      return 'خطأ في رفع الصورة: تم إيقاف الفوترة (Billing) لمشروع Firebase. فعّل الفوترة ثم أعد المحاولة.';
+    }
+
+    if (isUnknownStorageFailure) {
+      return 'خطأ في رفع الصورة: تعذّر الرفع إلى Firebase Storage. غالباً السبب هو إيقاف Billing أو إعدادات المشروع. تحقّق من تفعيل Billing ثم أعد المحاولة.';
+    }
+
+    return 'خطأ في رفع الصورة: [$code] ${e.message ?? 'unknown error'}';
+  }
+
+  Future<void> deleteService(String serviceId,
+      {required String ownerId}) async {
+    try {
+      // Delete all images from Firebase Storage
+      final storageRef =
+          FirebaseStorage.instance.ref().child('services/$ownerId/$serviceId/');
+      try {
+        final items = await storageRef.listAll();
+        for (var item in items.items) {
+          await item.delete();
+        }
+      } catch (e) {
+        print('Error deleting storage items: $e');
+      }
+
+      // Delete Firestore document
+      await _servicesRef.doc(serviceId).delete();
+    } catch (e) {
+      print('Error deleting service: $e');
+      rethrow;
+    }
+  }
+}

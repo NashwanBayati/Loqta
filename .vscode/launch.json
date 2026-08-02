@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Flutter (Pixel 9a)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      // Replace the deviceId below with the exact AVD name you created for
+      // the Pixel 9a emulator (e.g. "Pixel_9a_API_33" or use the id returned
+      // by `flutter devices` while the emulator is running). When this config
+      // is selected VS Code will launch that emulator and run the app.
+      "deviceId": "emulator-5554"
+    }
+  ]
+}

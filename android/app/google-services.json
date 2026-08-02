@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "1048552497990",
+    "project_id": "nashwanapp-8c598",
+    "storage_bucket": "nashwanapp-8c598.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1048552497990:android:b4118cad087e61303b7b47",
+        "android_client_info": {
+          "package_name": "com.loqta.nba_markt"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1048552497990-fkasar7skj52m2kopf8fpb1aj1eogodi.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.loqta.nba_markt",
+            "certificate_hash": "9a5c5c38926fe98c3f3148bb58d0387ee6c093fa"
+          }
+        },
+        {
+          "client_id": "1048552497990-mjeaklv2unr7r1es13vntv4rufm84h5g.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.loqta.nba_markt",
+            "certificate_hash": "a92cd452c15a1942762f9cdaec51a85255343cc9"
+          }
+        },
+        {
+          "client_id": "1048552497990-1h2dse455vhm8sqnjbe6geddrb4iee0b.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQEAtfCjmK1_hNb7fVr1HIxcXqAGq9k0Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1048552497990-1h2dse455vhm8sqnjbe6geddrb4iee0b.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

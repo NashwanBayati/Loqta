@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App name shown by Android -->
+    <string name="app_name">LOQTA</string>
+
+    <!-- Facebook App ID from Meta Developers -->
+    <string name="facebook_app_id">1847053309191998</string>
+    <!-- Facebook Client Token from Meta Developers -> Settings -> Advanced -->
+    <string name="facebook_client_token">86dd0cab319aa73742af2ddce53b062a</string>
+    <!-- Facebook Login protocol scheme must be fb + App ID -->
+    <string name="fb_login_protocol_scheme">fb1847053309191998</string>
+</resources>
