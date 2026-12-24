@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import '../../../../core/constants/iraq_governorates.dart';
 
 import 'package:flutter/material.dart';
 
@@ -75,6 +77,27 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
   }
 
   @override
+  void didUpdateWidget(covariant DiscoverPostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _isFavorite =
+        widget.product?.isFavorite ?? widget.service?.isFavorite ?? false;
+    _isLiked = widget.product?.isLiked ?? widget.service?.isLiked ?? false;
+    _likeCount = widget.product?.likeCount ?? widget.service?.likeCount ?? 0;
+  }
+
+  String _fmtNum(num v) {
+    final s = v.toStringAsFixed(0);
+    final neg = s.startsWith('-');
+    final digits = neg ? s.substring(1) : s;
+    final buf = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) buf.write(',');
+      buf.write(digits[i]);
+    }
+    return (neg ? '-' : '') + buf.toString();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final isArabic = Localizations.localeOf(context).languageCode == 'ar';
     final isProduct = widget.product != null;
@@ -87,14 +110,17 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
         : widget.service!.images.length;
 
     final title = isProduct ? widget.product!.name : widget.service!.title;
-    final city = isProduct ? widget.product!.city : widget.service!.city;
-    final locationText = widget.distanceKm != null
-        ? '$city • ${widget.distanceKm!.toStringAsFixed(1)} km'
+    final city = localizedIraqCity(
+        isProduct ? widget.product!.city : widget.service!.city,
+        arabic: isArabic);
+    final locationText = (widget.distanceKm != null &&
+            widget.distanceKm! <= 2000)
+        ? '$city • ${widget.distanceKm! < 10 ? widget.distanceKm!.toStringAsFixed(1) : _fmtNum(widget.distanceKm!)} ${isArabic ? 'كم' : 'km'}'
         : city;
     final priceText = isProduct
         ? (widget.product!.currency == 'IQD'
-            ? '${widget.product!.price.toStringAsFixed(0)} IQD'
-            : '\$${widget.product!.price.toStringAsFixed(0)}')
+            ? '${_fmtNum(widget.product!.price)} IQD'
+            : '\$${_fmtNum(widget.product!.price)}')
         : widget.service!.salary;
     final viewCount =
         isProduct ? widget.product!.viewCount : widget.service!.viewCount;
@@ -166,7 +192,9 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                               return _buildFallbackImage();
                             },
                           )
-                        : Image.file(
+                        : kIsWeb
+                            ? _buildFallbackImage()
+                            : Image.file(
                             File(resolvedImageUrl),
                             fit: BoxFit.cover,
                             errorBuilder: (context, error, stackTrace) {

@@ -65,7 +65,11 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: ['email']);
+  final GoogleSignIn _googleSignIn = GoogleSignIn(
+    scopes: ['email'],
+    // Web OAuth client (type 3) so Android returns an idToken for Firebase.
+    serverClientId: '1048552497990-1h2dse455vhm8sqnjbe6geddrb4iee0b.apps.googleusercontent.com',
+  );
   final FacebookAuth _facebookAuth = FacebookAuth.instance;
 
   User? _firebaseUser;
@@ -603,9 +607,7 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
 
     try {
       if (kIsWeb) {
-        final provider = FacebookAuthProvider()
-          ..addScope('public_profile')
-          ..addScope('email');
+        final provider = FacebookAuthProvider()..addScope('public_profile');
         final userCredential = await _auth.signInWithPopup(provider);
         final appUser = AppUser(
           userId: userCredential.user!.uid,

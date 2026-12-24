@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../../../core/models/product.dart';
+import '../../../../core/constants/iraq_governorates.dart';
 import 'package:nba_markt/core/services/enhanced_auth_service.dart';
 import 'package:nba_markt/core/services/coin_service.dart';
 import 'package:nba_markt/features/chat/services/chat_service.dart';
@@ -89,7 +90,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         'price': widget.product.price,
         'imagePaths': widget.product.images,
         'category': widget.product.category,
-        'city': widget.product.city,
+        'city': _cityLabel,
         'currency': widget.product.currency,
         'ownerId': widget.product.sellerId,
         'deletedAt': FieldValue.serverTimestamp(),
@@ -140,6 +141,8 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     );
     final isOwner =
         currentUserId != null && currentUserId == widget.product.sellerId;
+    final _cityLabel = localizedIraqCity(widget.product.city,
+        arabic: Localizations.localeOf(context).languageCode == 'ar');
     final listingMode =
         (widget.product.attributes['listingMode'] ?? '').toString();
     final deliveryMode =
@@ -204,7 +207,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          widget.product.price.toStringAsFixed(0) +
+                          _fmtNum(widget.product.price) +
                               ' ' +
                               widget.product.currency,
                           style: AppTextStyles.bodySmall.copyWith(
@@ -225,10 +228,10 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                       _buildMetaChip(context, Icons.thumb_up,
                           '$_likeCount ${_tr('إعجاب', 'likes')}'),
                       _buildMetaChip(
-                          context, Icons.location_on, widget.product.city),
-                      if (distanceKm != null)
+                          context, Icons.location_on, _cityLabel),
+                      if (distanceKm != null && distanceKm <= 2000)
                         _buildMetaChip(context, Icons.near_me,
-                            '${distanceKm.toStringAsFixed(1)} km'),
+                            '${distanceKm < 10 ? distanceKm.toStringAsFixed(1) : _fmtNum(distanceKm)} ${_tr('كم', 'km')}'),
                       if (widget.product.category.isNotEmpty)
                         _buildMetaChip(
                             context, Icons.category, widget.product.category),
@@ -288,7 +291,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                           );
                         }),
                         _buildInfoRow(context, Icons.location_on,
-                            _tr('المدينة', 'City'), widget.product.city),
+                            _tr('المدينة', 'City'), _cityLabel),
                         if (widget.product.category.isNotEmpty)
                           _buildInfoRow(
                               context,
@@ -346,20 +349,14 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                             Icons.date_range,
                             _tr('تاريخ النشر', 'Posted'),
                             widget.product.createdAt != null
-                                ? widget.product.createdAt!
-                                    .toLocal()
-                                    .toString()
-                                    .split(' ')[0]
+                                ? _fmtDate(widget.product.createdAt!)
                                 : '-'),
                         _buildInfoRow(
                             context,
                             Icons.date_range,
                             _tr('ينتهي في', 'Expires'),
                             widget.product.expiresAt != null
-                                ? widget.product.expiresAt!
-                                    .toLocal()
-                                    .toString()
-                                    .split(' ')[0]
+                                ? _fmtDate(widget.product.expiresAt!)
                                 : '-'),
                       ],
                     ),
@@ -665,7 +662,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         '🛍️ ${_tr('اطلع على هذا المنتج في تطبيق LOQTA!', 'Check out this product on LOQTA!')}\n\n'
         '📦 ${_tr('المنتج', 'Product')}: ${widget.product.name}\n'
         '💰 ${_tr('السعر', 'Price')}: ${widget.product.price.toStringAsFixed(2)} \$\n'
-        '📍 ${_tr('المدينة', 'City')}: ${widget.product.city}\n\n'
+        '📍 ${_tr('المدينة', 'City')}: ${_cityLabel}\n\n'
         '${_tr('حمّل تطبيق LOQTA مجاناً:', 'Download LOQTA app for free:')}\n'
         '▶ Android: https://play.google.com/store/apps/details?id=com.loqta.nba_markt';
 
@@ -687,7 +684,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
           '🛍️ ${_tr('اطلع على هذا المنتج في تطبيق LOQTA!', 'Check out this product on LOQTA!')}\n\n'
           '📦 ${_tr('المنتج', 'Product')}: ${widget.product.name}\n'
           '💰 ${_tr('السعر', 'Price')}: ${widget.product.price.toStringAsFixed(2)} \$\n'
-          '📍 ${_tr('المدينة', 'City')}: ${widget.product.city}\n\n'
+          '📍 ${_tr('المدينة', 'City')}: ${_cityLabel}\n\n'
           '${_tr('حمّل تطبيق LOQTA مجاناً:', 'Download LOQTA app for free:')}\n'
           '▶ Android: https://play.google.com/store/apps/details?id=com.loqta.nba_markt');
 
@@ -781,7 +778,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     final facts = <Map<String, String>>[
       {'label': _tr('الفئة', 'Category'), 'value': widget.product.category},
       {'label': _tr('العلامة', 'Brand'), 'value': widget.product.brand},
-      {'label': _tr('المدينة', 'City'), 'value': widget.product.city},
+      {'label': _tr('المدينة', 'City'), 'value': _cityLabel},
       {'label': _tr('العملة', 'Currency'), 'value': widget.product.currency},
       {'label': _tr('الحالة', 'Condition'), 'value': widget.product.condition},
       {
@@ -888,6 +885,24 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         ],
       ),
     );
+  }
+
+  String _fmtNum(num v) {
+    final s = v.toStringAsFixed(0);
+    final neg = s.startsWith('-');
+    final digits = neg ? s.substring(1) : s;
+    final buf = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) buf.write(',');
+      buf.write(digits[i]);
+    }
+    return (neg ? '-' : '') + buf.toString();
+  }
+
+  String _fmtDate(DateTime d) {
+    final l = d.toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(l.day)}/${two(l.month)}/${l.year}';
   }
 
   Widget _buildImageSection() {

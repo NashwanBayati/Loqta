@@ -174,3 +174,14 @@ class IraqGovernorates {
     }
   }
 }
+
+/// يعرض اسم المحافظة بالعربية عند الحاجة، ويحوّل الأسماء الإنجليزية المخزنة.
+String localizedIraqCity(String city, {required bool arabic}) {
+  if (!arabic) return city;
+  for (final g in IraqGovernorates.all) {
+    if (g.nameEnglish.toLowerCase() == city.trim().toLowerCase()) {
+      return g.nameArabic;
+    }
+  }
+  return city;
+}

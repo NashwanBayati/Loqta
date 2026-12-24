@@ -323,6 +323,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   void initState() {
     super.initState();
     _chatService = ChatService();
+    _messagesStream = _chatService.getChatMessages(widget.chatId);
     ChatPresenceService.setActiveChat(widget.chatId);
     _markMessagesAsRead();
   }
@@ -338,6 +339,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   late final ChatService _chatService;
+  late final Stream<List<ChatMessage>> _messagesStream;
   bool _sending = false;
 
   @override
@@ -507,9 +509,25 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
               if (linkedListingDeleted) _buildDeletedListingBanner(deleteAfter),
               Expanded(
                 child: StreamBuilder<List<ChatMessage>>(
-                  stream: _chatService.getChatMessages(widget.chatId),
+                  stream: _messagesStream,
                   builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
+                    if (snapshot.hasError) {
+                      final isArabic =
+                          Localizations.localeOf(context).languageCode == 'ar';
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            isArabic
+                                ? 'تعذر تحميل الرسائل. حاول مرة أخرى.'
+                                : 'Could not load messages. Please try again.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      );
+                    }
+                    if (snapshot.connectionState == ConnectionState.waiting &&
+                        !snapshot.hasData) {
                       return const Center(child: CircularProgressIndicator());
                     }
                     final messages = snapshot.data ?? [];

@@ -853,12 +853,10 @@ class _HomePageState extends State<HomePage>
                                     final item = filteredItems[index];
 
                                     if (item is Service) {
-                                      if (currentUserId != null) {
-                                        item.isFavorite = item.savedBy
-                                            .contains(currentUserId);
-                                        item.isLiked = item.likedBy
-                                            .contains(currentUserId);
-                                      }
+                                      item.isFavorite = currentUserId != null &&
+                                          item.savedBy.contains(currentUserId);
+                                      item.isLiked = currentUserId != null &&
+                                          item.likedBy.contains(currentUserId);
                                       return DiscoverPostCard(
                                         service: item,
                                         distanceKm: _distanceKm(
@@ -890,12 +888,12 @@ class _HomePageState extends State<HomePage>
                                     }
 
                                     final product = item as Product;
-                                    if (currentUserId != null) {
-                                      product.isFavorite = product.savedBy
-                                          .contains(currentUserId);
-                                      product.isLiked = product.likedBy
-                                          .contains(currentUserId);
-                                    }
+                                    product.isFavorite =
+                                        currentUserId != null &&
+                                            product.savedBy
+                                                .contains(currentUserId);
+                                    product.isLiked = currentUserId != null &&
+                                        product.likedBy.contains(currentUserId);
                                     return DiscoverPostCard(
                                       product: product,
                                       distanceKm: _distanceKm(
