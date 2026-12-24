@@ -487,22 +487,21 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
             height: 20,
           ),
         ),
-        const SizedBox(height: 12),
+        // const SizedBox(height: 12),
 
-        // Facebook
-        CustomButton(
-          text: 'تسجيل الدخول عبر Facebook',
-          onPressed: authService.isLoading
-              ? null
-              : () => _handleFacebookSignIn(authService),
-          type: ButtonType.outline,
-          isFullWidth: true,
-          iconWidget: SvgPicture.asset(
-            'assets/icons/facebook-2.svg',
-            width: 20,
-            height: 20,
-          ),
-        ),
+        // // Facebook
+        // CustomButton(
+        // text: 'تسجيل الدخول عبر Facebook',
+        // onPressed: authService.isLoading
+        // ? null
+        // : () => _handleFacebookSignIn(authService),
+        // type: ButtonType.outline,
+        // isFullWidth: true,
+        // iconWidget: SvgPicture.asset(
+        // 'assets/icons/facebook-2.svg',
+        // width: 20,
+        // height: 20,
+        // ),
       ],
     );
   }
@@ -585,15 +584,15 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
     }
   }
 
-  Future<void> _handleFacebookSignIn(EnhancedAuthService authService) async {
-    await authService.signInWithFacebook();
+  // Future<void> _handleFacebookSignIn(EnhancedAuthService authService) async {
+  // await authService.signInWithFacebook();
 
-    if (mounted && authService.isAuthenticated) {
-      Navigator.pushNamedAndRemoveUntil(
-        context,
-        '/home',
-        (route) => false,
-      );
-    }
-  }
+  // if (mounted && authService.isAuthenticated) {
+  // Navigator.pushNamedAndRemoveUntil(
+  // context,
+  // '/home',
+  // (route) => false,
+  // );
+  // }
+  // }
 }
