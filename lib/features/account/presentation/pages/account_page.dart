@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import 'dart:io';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -353,31 +351,13 @@ class _AccountPageState extends State<AccountPage>
                                         );
                                       },
                                     )
-                                  : kIsWeb
-                                      ? Icon(
+                                  : Icon(
                                           Icons.person,
                                           size: 40,
                                           color: Theme.of(context)
                                               .colorScheme
                                               .primary,
-                                        )
-                                      : Image.file(
-                                      File(user.photoURL!),
-                                      width: 80,
-                                      height: 80,
-                                      fit: BoxFit.cover,
-                                      alignment: Alignment.topCenter,
-                                      errorBuilder:
-                                          (context, error, stackTrace) {
-                                        return Icon(
-                                          Icons.person,
-                                          size: 40,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        );
-                                      },
-                                    ),
+                                        ),
                         )
                       : Icon(
                           Icons.person,
