@@ -90,7 +90,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         'price': widget.product.price,
         'imagePaths': widget.product.images,
         'category': widget.product.category,
-        'city': _cityLabel,
+        'city': widget.product.city,
         'currency': widget.product.currency,
         'ownerId': widget.product.sellerId,
         'deletedAt': FieldValue.serverTimestamp(),
@@ -125,6 +125,8 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
 
   bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
   String _tr(String ar, String en) => _isArabic ? ar : en;
+  String get _cityLabel =>
+      localizedIraqCity(widget.product.city, arabic: _isArabic);
 
   @override
   Widget build(BuildContext context) {
@@ -141,8 +143,6 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     );
     final isOwner =
         currentUserId != null && currentUserId == widget.product.sellerId;
-    final _cityLabel = localizedIraqCity(widget.product.city,
-        arabic: Localizations.localeOf(context).languageCode == 'ar');
     final listingMode =
         (widget.product.attributes['listingMode'] ?? '').toString();
     final deliveryMode =
