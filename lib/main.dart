@@ -1,5 +1,6 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -87,10 +88,10 @@ Future<void> main() async {
       AndroidInitializationSettings('@mipmap/ic_launcher');
   const InitializationSettings initializationSettings =
       InitializationSettings(android: initializationSettingsAndroid);
-  await flutterLocalNotificationsPlugin.initialize(initializationSettings);
-
-  // Firebase Messaging konfigurieren
-  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  if (!kIsWeb) {
+    await flutterLocalNotificationsPlugin.initialize(initializationSettings);
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  }
 
   runApp(const AppBootstrap());
 }
@@ -120,7 +121,8 @@ class _AppBootstrapState extends State<AppBootstrap> {
         cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
       );
 
-      await FirebaseMessaging.instance.requestPermission(
+      if (!kIsWeb) {
+        await FirebaseMessaging.instance.requestPermission(
         alert: true,
         badge: true,
         sound: true,
@@ -143,8 +145,9 @@ class _AppBootstrapState extends State<AppBootstrap> {
         if (_shouldSuppressForegroundNotification(message)) {
           return;
         }
-        _showNotification(message);
-      });
+          _showNotification(message);
+        });
+      }
     } catch (e) {
       debugPrint('Firebase Initialization Error: $e');
     }
