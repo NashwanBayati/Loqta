@@ -49,11 +49,12 @@ class DefaultFirebaseOptions {
   );
 
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyAQEAtfCjmK1_hNb7fVr1HIxcXqAGq9k0Y',
-    appId: '1:1048552497990:ios:6298dfc07cf02a6a3b7b47',
+    apiKey: 'AIzaSyCSCoWbEa8tn9OKN0fhRTUFHApm7piPM8I',
+    appId: '1:1048552497990:ios:1023b88b88832bff3b7b47',
     messagingSenderId: '1048552497990',
     projectId: 'nashwanapp-8c598',
     storageBucket: 'nashwanapp-8c598.firebasestorage.app',
-    iosBundleId: 'com.loqta.nba-markt',
+    iosClientId: '1048552497990-1lofeo8e4l7v3o8l7i5c3qaqm633lsdu.apps.googleusercontent.com',
+    iosBundleId: 'com.loqta.nbamarkt',
   );
 }
