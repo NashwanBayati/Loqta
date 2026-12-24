@@ -47,6 +47,19 @@
 		<true/>
 		<key>UIStatusBarHidden</key>
 		<false/>
+		<key>FacebookAppID</key>
+		<string>1847053309191998</string>
+		<key>FacebookClientToken</key>
+		<string>86dd0cab319aa73742af2ddce53b062a</string>
+		<key>FacebookDisplayName</key>
+		<string>LOQTA</string>
+		<key>LSApplicationQueriesSchemes</key>
+		<array>
+			<string>fbapi</string>
+			<string>fb-messenger-share-api</string>
+			<string>fbauth2</string>
+			<string>fbshareextension</string>
+		</array>
 		<key>CFBundleURLTypes</key>
 		<array>
 			<dict>
@@ -57,6 +70,14 @@
 				<key>CFBundleURLSchemes</key>
 				<array>
 					<string>nbamarkt</string>
+				</array>
+			</dict>
+			<dict>
+				<key>CFBundleTypeRole</key>
+				<string>Editor</string>
+				<key>CFBundleURLSchemes</key>
+				<array>
+					<string>fb1847053309191998</string>
 				</array>
 			</dict>
 		</array>

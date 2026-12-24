@@ -509,6 +509,28 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
     _errorMessage = null;
 
     try {
+      if (kIsWeb) {
+        // Firebase popup avoids needing a separate Google Web Client ID /
+        // Facebook JS SDK setup in web/index.html.
+        final provider = GoogleAuthProvider()
+          ..addScope('email')
+          ..addScope('profile')
+          ..setCustomParameters({'prompt': 'select_account'});
+        final userCredential = await _auth.signInWithPopup(provider);
+        final appUser = AppUser(
+          userId: userCredential.user!.uid,
+          name: userCredential.user!.displayName,
+          email: userCredential.user!.email,
+          phoneNumber: userCredential.user!.phoneNumber,
+          profileImageUrl: userCredential.user!.photoURL,
+          authProvider: 'google',
+          createdAt:
+              userCredential.user!.metadata.creationTime ?? DateTime.now(),
+        );
+        await _saveAuthenticatedUserToFirestore(appUser);
+        return;
+      }
+
       try {
         await _googleSignIn.signOut();
       } catch (_) {}
@@ -550,9 +572,8 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
 
       await _saveAuthenticatedUserToFirestore(appUser);
     } on FirebaseAuthException catch (e) {
-      _errorMessage = e.message?.trim().isNotEmpty == true
-          ? e.message!.trim()
-          : _handleAuthException(e);
+      _errorMessage =
+          '${_handleAuthException(e)} (${e.code})';
     } catch (e) {
       final rawMessage = e.toString();
       debugPrint('Google sign-in failed: $rawMessage');
@@ -581,6 +602,25 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
     _errorMessage = null;
 
     try {
+      if (kIsWeb) {
+        final provider = FacebookAuthProvider()
+          ..addScope('public_profile')
+          ..addScope('email');
+        final userCredential = await _auth.signInWithPopup(provider);
+        final appUser = AppUser(
+          userId: userCredential.user!.uid,
+          name: userCredential.user!.displayName,
+          email: userCredential.user!.email,
+          phoneNumber: userCredential.user!.phoneNumber,
+          profileImageUrl: userCredential.user!.photoURL,
+          authProvider: 'facebook',
+          createdAt:
+              userCredential.user!.metadata.creationTime ?? DateTime.now(),
+        );
+        await _saveAuthenticatedUserToFirestore(appUser);
+        return;
+      }
+
       // Trigger Facebook authentication
       // Note: Only 'public_profile' permission is requested since 'email' requires app review in development mode
       // Email will be retrieved from Firebase user data instead
@@ -654,7 +694,7 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
     } on FirebaseAuthException catch (e) {
       debugPrint(
           '[AUTH][Facebook][FirebaseAuthException] code=${e.code} message=${e.message}');
-      _errorMessage = _handleAuthException(e);
+      _errorMessage = '${_handleAuthException(e)} (${e.code})';
     } catch (e, stack) {
       debugPrint('[AUTH][Facebook][Exception] $e\n$stack');
       _errorMessage = 'خطأ في تسجيل الدخول عبر Facebook: $e';
