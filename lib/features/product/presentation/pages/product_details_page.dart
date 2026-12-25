@@ -118,6 +118,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   String _selectedSize = '';
   String _selectedColor = '';
   bool _isFavorite = false;
+  bool _isSavingFavorite = false;
   bool _isLiked = false;
   bool _isLiking = false;
   int _likeCount = 0;
@@ -169,7 +170,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
               _isFavorite ? Icons.favorite : Icons.favorite_border,
               color: _isFavorite ? AppColors.error : null,
             ),
-            onPressed: _toggleFavorite,
+            onPressed: _isSavingFavorite ? null : _toggleFavorite,
           ),
           const SizedBox(width: 8),
         ],
@@ -524,7 +525,10 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   void initState() {
     super.initState();
     final currentUserId = context.read<EnhancedAuthService>().user?.uid;
-    _isFavorite = widget.product.isFavorite;
+    _isFavorite = currentUserId != null
+        ? widget.product.savedBy.contains(currentUserId) ||
+            widget.product.isFavorite
+        : widget.product.isFavorite;
     _isLiked = currentUserId != null
         ? widget.product.likedBy.contains(currentUserId) ||
             widget.product.isLiked
@@ -1180,10 +1184,65 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     }
   }
 
-  void _toggleFavorite() {
+  Future<void> _toggleFavorite() async {
+    final userId = context.read<EnhancedAuthService>().user?.uid;
+    if (userId == null || _isSavingFavorite) return;
+
+    final previousFavorite = _isFavorite;
+    final nextFavorite = !_isFavorite;
+
     setState(() {
-      _isFavorite = !_isFavorite;
+      _isSavingFavorite = true;
+      _isFavorite = nextFavorite;
+      widget.product.isFavorite = nextFavorite;
     });
+
+    try {
+      final postRef = FirebaseFirestore.instance
+          .collection('products')
+          .doc(widget.product.id);
+
+      await FirebaseFirestore.instance.runTransaction((tx) async {
+        final snap = await tx.get(postRef);
+        if (!snap.exists) throw Exception('Product not found');
+
+        final data = snap.data() ?? <String, dynamic>{};
+        final savedBy = List<String>.from(
+            data['savedBy'] as List? ?? data['likedBy'] as List? ?? const []);
+
+        var changed = false;
+        if (nextFavorite && !savedBy.contains(userId)) {
+          savedBy.add(userId);
+          changed = true;
+        } else if (!nextFavorite && savedBy.contains(userId)) {
+          savedBy.remove(userId);
+          changed = true;
+        }
+
+        if (changed) {
+          tx.update(postRef, {
+            'savedBy': savedBy,
+          });
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isFavorite = previousFavorite;
+        widget.product.isFavorite = previousFavorite;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(
+                _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSavingFavorite = false;
+        });
+      }
+    }
   }
 
   String _listingModeLabel(String mode) {
