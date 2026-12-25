@@ -100,6 +100,7 @@ class CoinService extends ChangeNotifier {
 
   int _coins = 0;
   bool _isLoading = false;
+  String? _userId;
 
   int get coins => _coins;
   bool get isLoading => _isLoading;
@@ -107,14 +108,18 @@ class CoinService extends ChangeNotifier {
   // ─────────────────────────── INITIALISE ────────────────────────────────
   /// Call once after user signs in to sync coins from Firestore.
   Future<void> loadUserCoins(String userId) async {
+    if (_userId != userId) {
+      _userId = userId;
+      _coins = 0; // never show previous account's balance
+    }
     _isLoading = true;
     notifyListeners();
     try {
       final doc = await _firestore.collection('users').doc(userId).get();
-      if (doc.exists) {
-        _coins = (doc.data()?['coins'] as num?)?.toInt() ?? 0;
-      }
+      if (_userId != userId) return;
+      _coins = doc.exists ? (doc.data()?['coins'] as num?)?.toInt() ?? 0 : 0;
     } catch (e) {
+      if (_userId == userId) _coins = 0;
       debugPrint('[CoinService] loadUserCoins error: $e');
     }
     _isLoading = false;
@@ -122,6 +127,7 @@ class CoinService extends ChangeNotifier {
   }
 
   void resetCoins() {
+    _userId = null;
     _coins = 0;
     notifyListeners();
   }
@@ -233,8 +239,8 @@ class CoinService extends ChangeNotifier {
         final data = snap.data() ?? {};
         final treasure =
             Map<String, dynamic>.from(data['treasureMap'] as Map? ?? {});
-        final claimed = List<String>.from(
-            treasure['claimedStations'] as List? ?? const []);
+        final claimed =
+            List<String>.from(treasure['claimedStations'] as List? ?? const []);
         if (claimed.contains(stationId)) {
           // مستلمة خادمياً أصلاً: نجاح دون منح مزدوج، حتى لا تُرجع
           // الواجهة المتفائلة حالة صحيحة.
@@ -286,8 +292,8 @@ class CoinService extends ChangeNotifier {
         final data = snap.data() ?? {};
         final treasure =
             Map<String, dynamic>.from(data['treasureMap'] as Map? ?? {});
-        final claimed = List<String>.from(
-            treasure['claimedStations'] as List? ?? const []);
+        final claimed =
+            List<String>.from(treasure['claimedStations'] as List? ?? const []);
         if (claimed.contains(stationId)) {
           _coins = (data['coins'] as num?)?.toInt() ?? _coins;
           notifyListeners();

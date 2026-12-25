@@ -221,7 +221,7 @@ class _AdminAdBannerState extends State<AdminAdBanner> {
 
         final ads = snapshot.data!.docs
             .map((d) => AdminAd.fromFirestore(d))
-            .where((ad) => ad.active)
+            .where((ad) => ad.active && !ad.isExpired)
             .toList();
 
         if (ads.isEmpty) return const SizedBox.shrink();

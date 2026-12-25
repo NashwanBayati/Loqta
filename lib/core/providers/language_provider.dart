@@ -18,24 +18,24 @@ class LanguageProvider extends ChangeNotifier {
   Future<void> _loadLanguage() async {
     final prefs = await SharedPreferences.getInstance();
     final languageCode = prefs.getString(_languageKey) ?? 'ar';
-    final countryCode = prefs.getString(_countryKey) ?? 'IQ';
-    _locale = Locale(languageCode, countryCode);
+    _locale = _normalize(languageCode);
     notifyListeners();
   }
 
+  static Locale _normalize(String code) =>
+      code == 'en' ? const Locale('en') : const Locale('ar', 'IQ');
+
   Future<void> setLanguage(Locale locale) async {
-    _locale = locale;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_languageKey, locale.languageCode);
-    await prefs.setString(_countryKey, locale.countryCode ?? '');
-
+    _locale = _normalize(locale.languageCode);
     notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_languageKey, _locale.languageCode);
+    await prefs.setString(_countryKey, _locale.countryCode ?? '');
   }
 
   Future<void> toggleLanguage() async {
     if (_locale.languageCode == 'ar') {
-      await setLanguage(const Locale('en', ''));
+      await setLanguage(const Locale('en'));
     } else {
       await setLanguage(const Locale('ar', 'IQ'));
     }

@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/models/product.dart';
+import '../../../../core/widgets/loqta_network_image.dart';
 import '../../../../core/models/service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../../core/services/product_service.dart';
@@ -505,7 +506,22 @@ class _HomePageState extends State<HomePage>
                       ...products,
                     ];
 
+                    final nowTs = DateTime.now();
+                    bool isTestOrExpired(Object item) {
+                      final title =
+                          item is Product ? item.name : (item as Service).title;
+                      final t = title.trim().toLowerCase();
+                      if (t == 'test' ||
+                          t.startsWith('test ') ||
+                          t.contains('تجريبي')) return true;
+                      if (item is Product &&
+                          item.expiresAt != null &&
+                          item.expiresAt!.isBefore(nowTs)) return true;
+                      return false;
+                    }
+
                     final filteredItems = combinedItems.where((item) {
+                      if (isTestOrExpired(item)) return false;
                       if (!_matchesSearchFilter(item)) {
                         return false;
                       }
@@ -667,10 +683,9 @@ class _HomePageState extends State<HomePage>
                                     }
 
                                     final product = item as Product;
-                                    product.isFavorite =
-                                        currentUserId != null &&
-                                            product.savedBy
-                                                .contains(currentUserId);
+                                    product.isFavorite = currentUserId !=
+                                            null &&
+                                        product.savedBy.contains(currentUserId);
                                     product.isLiked = currentUserId != null &&
                                         product.likedBy.contains(currentUserId);
                                     return DiscoverPostCard(
@@ -743,25 +758,25 @@ class _HomePageState extends State<HomePage>
         child: Row(
           children: [
             SizedBox(
-              width: 145,
-              height: 32,
+              width: 160,
+              height: 40,
               child: TextField(
                 controller: _searchController,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  hintText: _tr('بحث', 'Suchen'),
+                  hintText: _tr('بحث', 'Search'),
                   hintStyle: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: Theme.of(context)
                         .colorScheme
-                        .outline
+                        .onSurface
                         .withValues(alpha: 0.85),
                   ),
                   prefixIcon: Icon(
                     Icons.search,
                     size: 14,
-                    color: Theme.of(context).colorScheme.outline,
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
                   prefixIconConstraints:
                       const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -770,7 +785,7 @@ class _HomePageState extends State<HomePage>
                           icon: Icon(
                             Icons.clear,
                             size: 14,
-                            color: Theme.of(context).colorScheme.outline,
+                            color: Theme.of(context).colorScheme.onSurface,
                           ),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(
@@ -789,7 +804,7 @@ class _HomePageState extends State<HomePage>
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(18),
                     borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.outline,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                   enabledBorder: OutlineInputBorder(
@@ -804,14 +819,14 @@ class _HomePageState extends State<HomePage>
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(18),
                     borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.outline,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ),
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.outline,
+                  color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
             ),
@@ -853,7 +868,7 @@ class _HomePageState extends State<HomePage>
     return OutlinedButton.icon(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 32),
+        minimumSize: const Size(0, 40),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         visualDensity: VisualDensity.compact,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -869,7 +884,7 @@ class _HomePageState extends State<HomePage>
   String _typeFilterLabel() {
     switch (_typeFilter) {
       case _DiscoverTypeFilter.both:
-        return _tr('منتجات أو خدمات', 'Produkte oder Dienste');
+        return _tr('منتجات أو خدمات', 'Products or services');
       case _DiscoverTypeFilter.products:
         return _tr('النوع: منتجات', 'Typ: Produkte');
       case _DiscoverTypeFilter.services:
@@ -879,22 +894,22 @@ class _HomePageState extends State<HomePage>
 
   String _cityFilterLabel() {
     if (_cityFilter == null || _cityFilter!.isEmpty) {
-      return _tr('المدينة', 'Stadt');
+      return _tr('المدينة', 'City');
     }
     final display = _cityDisplayName(_cityFilter!);
-    return _tr('المدينة: $display', 'Stadt: $display');
+    return _tr('المدينة: $display', 'City: $display');
   }
 
   String _priceFilterLabel() {
     switch (_priceFilter) {
       case _DiscoverPriceFilter.all:
-        return _tr('السعر', 'Preis');
+        return _tr('السعر', 'Price');
       case _DiscoverPriceFilter.under50:
-        return _tr('السعر < 50', 'Preis < 50');
+        return _tr('السعر < 50 دولار', 'Price < \$50');
       case _DiscoverPriceFilter.between50And200:
-        return _tr('السعر 50-200', 'Preis 50-200');
+        return _tr('السعر 50-200 دولار', 'Price \$50-200');
       case _DiscoverPriceFilter.above200:
-        return _tr('السعر > 200', 'Preis > 200');
+        return _tr('السعر > 200 دولار', 'Price > \$200');
     }
   }
 
@@ -905,15 +920,15 @@ class _HomePageState extends State<HomePage>
       items: [
         PopupMenuItem(
           value: _DiscoverTypeFilter.both,
-          child: Text(_tr('منتجات أو خدمات', 'Produkte oder Dienste')),
+          child: Text(_tr('منتجات أو خدمات', 'Products or services')),
         ),
         PopupMenuItem(
           value: _DiscoverTypeFilter.products,
-          child: Text(_tr('منتجات فقط', 'Nur Produkte')),
+          child: Text(_tr('منتجات فقط', 'Products only')),
         ),
         PopupMenuItem(
           value: _DiscoverTypeFilter.services,
-          child: Text(_tr('خدمات فقط', 'Nur Dienste')),
+          child: Text(_tr('خدمات فقط', 'Services only')),
         ),
       ],
     );
@@ -931,19 +946,19 @@ class _HomePageState extends State<HomePage>
       items: [
         PopupMenuItem(
           value: _DiscoverPriceFilter.all,
-          child: Text(_tr('بدون حد للسعر', 'Kein Preislimit')),
+          child: Text(_tr('بدون حد للسعر', 'No price limit')),
         ),
         PopupMenuItem(
           value: _DiscoverPriceFilter.under50,
-          child: Text(_tr('أقل من 50', 'Unter 50')),
+          child: Text(_tr('أقل من 50 دولار', 'Under \$50')),
         ),
         PopupMenuItem(
           value: _DiscoverPriceFilter.between50And200,
-          child: Text(_tr('من 50 إلى 200', '50 bis 200')),
+          child: Text(_tr('من 50 إلى 200 دولار', '\$50 to \$200')),
         ),
         PopupMenuItem(
           value: _DiscoverPriceFilter.above200,
-          child: Text(_tr('أكثر من 200', 'Mehr als 200')),
+          child: Text(_tr('أكثر من 200 دولار', 'More than \$200')),
         ),
       ],
     );
@@ -1062,15 +1077,8 @@ class _HomePageState extends State<HomePage>
   }
 
   double? _itemPrice(Object item) {
-    if (item is Product) {
-      return item.price;
-    }
-    final salary = (item as Service).salary.trim();
-    if (salary.isEmpty) {
-      return null;
-    }
-    final numeric = salary.replaceAll(RegExp(r'[^0-9.]'), '');
-    return double.tryParse(numeric);
+    if (item is Product) return priceInUsd(item.price, item.currency);
+    return parseSalaryIqdToUsd((item as Service).salary);
   }
 
   bool _matchesPriceFilter(Object item) {
@@ -1094,23 +1102,29 @@ class _HomePageState extends State<HomePage>
   }
 
   bool _matchesSearchFilter(Object item) {
-    final query = _searchController.text.trim().toLowerCase();
-    if (query.isEmpty) return true;
-
+    final query = _searchController.text;
+    if (query.trim().isEmpty) return true;
     if (item is Product) {
-      final fields = [item.name, item.city, item.description]
-          .map((v) => v.toLowerCase())
-          .toList();
-      return fields.any((field) => field.contains(query));
+      return matchesSearchQuery(query, [
+        item.name,
+        item.city,
+        _cityDisplayName(item.city),
+        item.description,
+        item.category,
+        item.brand,
+        ...item.tags,
+        item.sellerName ?? '',
+      ]);
     }
-
     if (item is Service) {
-      final fields = [item.title, item.city, item.description]
-          .map((v) => v.toLowerCase())
-          .toList();
-      return fields.any((field) => field.contains(query));
+      return matchesSearchQuery(query, [
+        item.title,
+        item.city,
+        _cityDisplayName(item.city),
+        item.description,
+        item.name,
+      ]);
     }
-
     return true;
   }
 
@@ -1148,7 +1162,8 @@ class _HomePageState extends State<HomePage>
   }
 
   String _normalizeCity(String raw) {
-    return raw.trim().toLowerCase();
+    final lower = raw.trim().toLowerCase();
+    return normalizeSearchText(_cityToArabic[lower] ?? lower);
   }
 
   bool _matchesCityFilter(Object item) {
@@ -1161,6 +1176,7 @@ class _HomePageState extends State<HomePage>
   }
 
   void _resetDiscoverFilters() {
+    _searchController.clear();
     setState(() {
       _typeFilter = _DiscoverTypeFilter.both;
       _priceFilter = _DiscoverPriceFilter.all;
@@ -1235,7 +1251,10 @@ class _HomePageState extends State<HomePage>
 
   Future<void> _initCoins() async {
     final userId = context.read<EnhancedAuthService>().user?.uid;
-    if (userId == null) return;
+    if (userId == null) {
+      context.read<CoinService>().resetCoins();
+      return;
+    }
     final coinService = context.read<CoinService>();
     await coinService.initReferral(userId: userId);
     await coinService.loadUserCoins(userId);
@@ -1261,7 +1280,10 @@ class _HomePageState extends State<HomePage>
 
   Future<void> _persistWeeklyStayElapsed() async {
     final userId = context.read<EnhancedAuthService>().user?.uid;
-    if (userId == null) return;
+    if (userId == null) {
+      context.read<CoinService>().resetCoins();
+      return;
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       'weekly_stay_elapsed_day_$userId',
@@ -1439,7 +1461,6 @@ class _HomePageState extends State<HomePage>
     final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
     return '$minutes:$seconds';
   }
-
 
   String _todayKey(DateTime value) {
     return '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
@@ -1767,8 +1788,7 @@ class _HomePageState extends State<HomePage>
 
             tx.set(notifRef, {
               'type': 'post_like',
-              'message':
-                  '$likerName ${_tr('أعجب بمنشورك', 'hat dein Post gelikt')}',
+              'message': '$likerName ${_tr('أعجب بمنشورك', 'liked your post')}',
               'actorId': likerId,
               'actorName': likerName,
               'postId': product.id,
@@ -1896,8 +1916,7 @@ class _HomePageState extends State<HomePage>
 
             tx.set(notifRef, {
               'type': 'post_like',
-              'message':
-                  '$likerName ${_tr('أعجب بمنشورك', 'hat dein Post gelikt')}',
+              'message': '$likerName ${_tr('أعجب بمنشورك', 'liked your post')}',
               'actorId': likerId,
               'actorName': likerName,
               'postId': service.id,
@@ -2254,4 +2273,3 @@ class _HomePageState extends State<HomePage>
     );
   }
 }
-

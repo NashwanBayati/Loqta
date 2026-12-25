@@ -1,5 +1,3 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import '../../../../core/constants/iraq_governorates.dart';
 
 import 'package:flutter/material.dart';
@@ -8,6 +6,7 @@ import '../../../../core/models/product.dart';
 import '../../../../core/models/service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
+import '../../../../core/widgets/loqta_network_image.dart';
 
 class DiscoverPostCard extends StatefulWidget {
   final Product? product;
@@ -179,28 +178,7 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
             children: [
               Positioned.fill(
                 child: resolvedImageUrl.isNotEmpty
-                    ? (resolvedImageUrl.startsWith('http://') ||
-                            resolvedImageUrl.startsWith('https://') ||
-                            resolvedImageUrl.startsWith('gs://'))
-                        ? Image.network(
-                            resolvedImageUrl,
-                            fit: BoxFit.cover,
-                            cacheWidth: 520,
-                            cacheHeight: 520,
-                            filterQuality: FilterQuality.low,
-                            errorBuilder: (context, error, stackTrace) {
-                              return _buildFallbackImage();
-                            },
-                          )
-                        : kIsWeb
-                            ? _buildFallbackImage()
-                            : Image.file(
-                            File(resolvedImageUrl),
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return _buildFallbackImage();
-                            },
-                          )
+                    ? LoqtaNetworkImage(url: resolvedImageUrl)
                     : _buildFallbackImage(),
               ),
               Positioned.fill(

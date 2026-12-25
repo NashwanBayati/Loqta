@@ -55,7 +55,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('Profilbild auswählen'),
+          title: const Text('اختيار صورة الملف الشخصي'),
           content: SizedBox(
             width: 300,
             height: 300,

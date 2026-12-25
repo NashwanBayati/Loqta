@@ -14,7 +14,6 @@ import '../../../../l10n/app_localizations.dart';
 import '../../../help/presentation/pages/help_center_page.dart';
 import '../../../orders/presentation/pages/orders_page.dart';
 import '../../../payment/presentation/pages/payment_methods_page.dart';
-import '../../../test/presentation/pages/firebase_test_page.dart';
 import '../../../chat/presentation/pages/chat_migration_page.dart';
 import '../../../wishlist/presentation/pages/wishlist_page.dart';
 import 'edit_profile_page.dart';
@@ -352,12 +351,11 @@ class _AccountPageState extends State<AccountPage>
                                       },
                                     )
                                   : Icon(
-                                          Icons.person,
-                                          size: 40,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        ),
+                                      Icons.person,
+                                      size: 40,
+                                      color:
+                                          Theme.of(context).colorScheme.primary,
+                                    ),
                         )
                       : Icon(
                           Icons.person,
@@ -762,7 +760,12 @@ class _AccountPageState extends State<AccountPage>
                                     style: AppTextStyles.bodyLarge
                                         .copyWith(fontWeight: FontWeight.w600),
                                   ),
-                                  subtitle: Text('Werbebanner in Discover',
+                                  subtitle: Text(
+                                      Localizations.localeOf(context)
+                                                  .languageCode ==
+                                              'ar'
+                                          ? 'بانر إعلاني في اكتشف'
+                                          : 'Ad banner in Discover',
                                       style: AppTextStyles.bodyMedium),
                                   trailing: const Icon(Icons.arrow_forward_ios,
                                       size: 16),
@@ -932,12 +935,16 @@ class _AccountPageState extends State<AccountPage>
               try {
                 final firebaseProvider =
                     Provider.of<FirebaseProvider>(context, listen: false);
+                context.read<CoinService>().resetCoins();
                 await firebaseProvider.signOut();
 
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Successfully logged out'),
+                    SnackBar(
+                      content: Text(
+                          Localizations.localeOf(context).languageCode == 'ar'
+                              ? 'تم تسجيل الخروج'
+                              : 'Successfully logged out'),
                       backgroundColor: AppColors.success,
                     ),
                   );
@@ -946,7 +953,10 @@ class _AccountPageState extends State<AccountPage>
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Logout failed: $e'),
+                      content: Text(
+                          Localizations.localeOf(context).languageCode == 'ar'
+                              ? 'تعذر تسجيل الخروج'
+                              : 'Logout failed'),
                       backgroundColor: AppColors.error,
                     ),
                   );

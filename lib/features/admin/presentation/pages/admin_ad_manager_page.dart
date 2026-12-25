@@ -144,7 +144,7 @@ class AdminAdManagerPage extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Abbrechen'),
+            child: const Text('إلغاء'),
           ),
           TextButton(
             onPressed: () async {
@@ -162,7 +162,7 @@ class AdminAdManagerPage extends StatelessWidget {
                 } catch (_) {}
               }
             },
-            child: const Text('Löschen', style: TextStyle(color: Colors.red)),
+            child: const Text('حذف', style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
@@ -409,7 +409,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
           else
             TextButton(
               onPressed: _save,
-              child: const Text('Speichern',
+              child: const Text('حفظ',
                   style: TextStyle(fontWeight: FontWeight.bold)),
             ),
         ],

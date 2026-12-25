@@ -15,6 +15,7 @@ import '../../../../core/services/service_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
+import '../../../../core/widgets/report_block_menu.dart';
 import '../../../account/presentation/pages/seller_profile_page.dart';
 import '../../../chat/presentation/pages/chat_detail_page.dart';
 import '../../../chat/services/chat_service.dart';
@@ -84,6 +85,12 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
               color: _isLiked ? Colors.blue : null,
             ),
             onPressed: _isLiking ? null : _toggleLike,
+          ),
+          ReportBlockMenu(
+            targetType: 'service',
+            targetId: service.id,
+            targetTitle: service.title,
+            ownerId: service.ownerId,
           ),
         ],
       ),

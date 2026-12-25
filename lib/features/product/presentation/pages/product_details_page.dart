@@ -17,6 +17,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
 import '../../../../core/widgets/custom_button.dart';
+import '../../../../core/widgets/report_block_menu.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../account/presentation/pages/seller_profile_page.dart';
 import 'reviews_page.dart';
@@ -172,6 +173,12 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
             ),
             onPressed: _isSavingFavorite ? null : _toggleFavorite,
           ),
+          ReportBlockMenu(
+            targetType: 'product',
+            targetId: widget.product.id,
+            targetTitle: widget.product.name,
+            ownerId: widget.product.sellerId,
+          ),
           const SizedBox(width: 8),
         ],
       ),
@@ -228,8 +235,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                           '${widget.product.viewCount} ${_tr('مشاهدة', 'views')}'),
                       _buildMetaChip(context, Icons.thumb_up,
                           '$_likeCount ${_tr('إعجاب', 'likes')}'),
-                      _buildMetaChip(
-                          context, Icons.location_on, _cityLabel),
+                      _buildMetaChip(context, Icons.location_on, _cityLabel),
                       if (distanceKm != null && distanceKm <= 2000)
                         _buildMetaChip(context, Icons.near_me,
                             '${distanceKm < 10 ? distanceKm.toStringAsFixed(1) : _fmtNum(distanceKm)} ${_tr('كم', 'km')}'),
@@ -1233,8 +1239,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text(
-                _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))),
+            content: Text(_tr('تعذر حفظ المفضلة', 'Failed to save favorite'))),
       );
     } finally {
       if (mounted) {

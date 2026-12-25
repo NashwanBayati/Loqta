@@ -48,6 +48,9 @@ service cloud.firestore {
       match /notifications/{notificationId} {
         allow read, write: if isOwnUser(userId);
       }
+      match /blocked_users/{blockedId} {
+        allow read, write: if isOwnUser(userId);
+      }
     }
 
     match /coin_transactions/{txId} {
@@ -87,6 +90,12 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
       allow update, delete: if isServiceOwner() || isAdmin();
+    }
+
+    match /reports/{reportId} {
+      allow create: if isSignedIn() &&
+        request.resource.data.reporterId == request.auth.uid;
+      allow read, update, delete: if isAdmin();
     }
 
     match /admin_ads/{adId} {

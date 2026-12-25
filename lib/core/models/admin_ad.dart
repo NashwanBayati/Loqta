@@ -13,6 +13,7 @@ class AdminAd {
   final bool active;
   final int order;
   final DateTime createdAt;
+  final DateTime? expiresAt;
 
   const AdminAd({
     required this.id,
@@ -27,7 +28,11 @@ class AdminAd {
     this.active = true,
     this.order = 0,
     required this.createdAt,
+    this.expiresAt,
   });
+
+  bool get isExpired =>
+      expiresAt != null && expiresAt!.isBefore(DateTime.now());
 
   factory AdminAd.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data()!;
@@ -44,6 +49,7 @@ class AdminAd {
       active: data['active'] as bool? ?? true,
       order: data['order'] as int? ?? 0,
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      expiresAt: (data['expiresAt'] as Timestamp?)?.toDate(),
     );
   }
 
@@ -59,5 +65,6 @@ class AdminAd {
         'active': active,
         'order': order,
         'createdAt': Timestamp.fromDate(createdAt),
+        if (expiresAt != null) 'expiresAt': Timestamp.fromDate(expiresAt!),
       };
 }

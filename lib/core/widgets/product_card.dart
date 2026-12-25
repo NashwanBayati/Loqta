@@ -4,6 +4,7 @@ import '../../../../l10n/app_localizations.dart';
 import '../models/product.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
+import 'loqta_network_image.dart';
 
 class ProductCard extends StatelessWidget {
   final Product product;
@@ -43,21 +44,11 @@ class ProductCard extends StatelessWidget {
               flex: 3,
               child: Stack(
                 children: [
-                  Container(
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(12),
-                      ),
-                      image: DecorationImage(
-                        image: NetworkImage(product.imageUrl),
-                        fit: BoxFit.cover,
-                        onError: (exception, stackTrace) {
-                          // Handle image loading error
-                        },
-                      ),
-                    ),
-                  ),
+                  Positioned.fill(
+                      child: ClipRRect(
+                          borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(12)),
+                          child: LoqtaNetworkImage(url: product.imageUrl))),
                   // Favorite Button
                   Positioned(
                     top: 8,
@@ -155,8 +146,10 @@ class ProductCard extends StatelessWidget {
                         Flexible(
                           child: Text(
                             product.price == 0
-                              ? 'حسب الاتفاق'
-                              : '\$${product.price.toStringAsFixed(0)}',
+                                ? 'حسب الاتفاق'
+                                : product.currency == 'IQD'
+                                    ? '${product.price.toStringAsFixed(0)} IQD'
+                                    : '\$${product.price.toStringAsFixed(0)}',
                             style: AppTextStyles.titleMedium.copyWith(
                               color: AppColors.primary,
                               fontWeight: FontWeight.bold,

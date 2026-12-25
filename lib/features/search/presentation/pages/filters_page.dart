@@ -203,7 +203,9 @@ class _FiltersPageState extends State<FiltersPage> {
             child: Text(
               category,
               style: AppTextStyles.bodyMedium.copyWith(
-                color: Theme.of(context).textTheme.bodyMedium?.color,
+                color: isSelected
+                    ? Colors.white
+                    : Theme.of(context).textTheme.bodyMedium?.color,
                 fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
               ),
             ),
@@ -278,7 +280,9 @@ class _FiltersPageState extends State<FiltersPage> {
             child: Text(
               option,
               style: AppTextStyles.bodySmall.copyWith(
-                color: Theme.of(context).textTheme.bodyMedium?.color,
+                color: isSelected
+                    ? Colors.white
+                    : Theme.of(context).textTheme.bodyMedium?.color,
                 fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
               ),
             ),

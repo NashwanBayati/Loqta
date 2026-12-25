@@ -22,7 +22,7 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
       // Generiere Gastname
       final random = Random();
       final guestId = 'lq${10000 + random.nextInt(90000)}';
-      final guestName = 'Gast $guestId';
+      final guestName = 'زائر $guestId';
 
       // Firebase anonymous sign-in (für Messaging/Storage)
       UserCredential? credential;
@@ -59,7 +59,7 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
     } catch (e) {
       _setLoading(false);
       _errorMessage = 'Fehler bei Gast-Anmeldung: $e';
-      return 'Gast';
+      return 'Guest';
     }
   }
 
@@ -863,8 +863,8 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
       _isGuestSession = true;
       notifyListeners();
 
-      // Try to save to Firestore in background (non-blocking)
-      _saveUserToFirestore(appUser).ignore();
+      // Guests are local-only: Firestore rules require Firebase Auth,
+      // so writing a guest profile only produces permission errors.
 
       // Return a dummy UserCredential-like response
       // Wait to ensure state propagation
