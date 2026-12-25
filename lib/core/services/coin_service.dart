@@ -226,6 +226,7 @@ class CoinService extends ChangeNotifier {
       String userId, String stationId, int coinsToAward) async {
     try {
       var granted = false;
+      var alreadyClaimed = false;
       await _firestore.runTransaction((txn) async {
         final userRef = _firestore.collection('users').doc(userId);
         final snap = await txn.get(userRef);
@@ -234,7 +235,12 @@ class CoinService extends ChangeNotifier {
             Map<String, dynamic>.from(data['treasureMap'] as Map? ?? {});
         final claimed = List<String>.from(
             treasure['claimedStations'] as List? ?? const []);
-        if (claimed.contains(stationId)) return;
+        if (claimed.contains(stationId)) {
+          // مستلمة خادمياً أصلاً: نجاح دون منح مزدوج، حتى لا تُرجع
+          // الواجهة المتفائلة حالة صحيحة.
+          alreadyClaimed = true;
+          return;
+        }
         claimed.add(stationId);
         final current = (data['coins'] as num?)?.toInt() ?? 0;
         txn.update(userRef, {
@@ -267,7 +273,7 @@ class CoinService extends ChangeNotifier {
         _coins += coinsToAward;
         notifyListeners();
       }
-      return granted;
+      return granted || alreadyClaimed;
     } on TimeoutException {
       // على الويب قد تُطبَّق كتابة المعاملة دون أن يكتمل مستقبلها؛
       // نتحقق من المستند نفسه بدل تعليق الواجهة.

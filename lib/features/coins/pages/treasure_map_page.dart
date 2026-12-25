@@ -137,42 +137,63 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
   _Progress? _progress;
 
   Future<void> _claim(_Station station) async {
-    if (_claimingId != null) return;
-    setState(() => _claimingId = station.id);
+    if (_claimingId != null || _progress == null) return;
+    final before = _progress!;
+    if (before.claimed.contains(station.id)) return;
+    // تحديث متفائل فوري: المحطة «مستلمة» والرصيد يزيد ورسالة النجاح
+    // تظهر مباشرة، دون انتظار اكتمال الـtransaction على الويب.
+    // منع التكرار يبقى خادمياً بـclaimedStations في CoinService.
+    final optimistic = _Progress(
+      before.coins + station.coins,
+      {...before.claimed, station.id},
+      before.done,
+      before.detail,
+    );
+    setState(() {
+      _claimingId = station.id;
+      _progress = optimistic;
+      _future = Future.value(optimistic);
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+            'مبروك! +${station.coins} كوين من محطة «${station.title}» 🎉'),
+        backgroundColor: _kOrange,
+      ),
+    );
+    // الكتابة بالخلفية؛ الواجهة لا تنتظرها.
     var ok = false;
     try {
       ok = await context
           .read<CoinService>()
-          .claimTreasureStation(widget.userId, station.id, station.coins)
-          .timeout(const Duration(seconds: 15));
+          .claimTreasureStation(widget.userId, station.id, station.coins);
     } catch (_) {
       ok = false;
-    } finally {
-      if (mounted) setState(() => _claimingId = null);
     }
     if (!mounted) return;
-    if (ok && _progress != null) {
-      // تحديث فوري محلي دون إعادة تحميل الصفحة كلها (لا spinner كامل)
-      final p = _progress!;
+    setState(() => _claimingId = null);
+    if (!ok) {
+      // فشلت الكتابة فعلياً: أرجع الحالة المتفائلة وأعلم المستخدم.
+      // (إن كانت المحطة مستلمة خادمياً أصلاً ترجع الخدمة true، فلا إرجاع.)
       setState(() {
+        final p = _progress ?? optimistic;
         _progress = _Progress(
-          p.coins + station.coins,
-          {...p.claimed, station.id},
+          p.coins - station.coins,
+          {...p.claimed}..remove(station.id),
           p.done,
           p.detail,
         );
         _future = Future.value(_progress);
       });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content:
+              Text('تعذر الاستلام الآن، تحقق من الاتصال وجرّب مجدداً'),
+        ),
+      );
+      return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(ok
-            ? 'مبروك! +${station.coins} كوين من محطة «${station.title}» 🎉'
-            : 'تعذر الاستلام الآن، تحقق من الاتصال وجرّب مجدداً'),
-        backgroundColor: ok ? _kOrange : null,
-      ),
-    );
-    // مزامنة صامتة بالخلفية دون حجب الواجهة
+    // مزامنة صامتة بالخلفية دون حجب الواجهة أو إعادة تحميل الصفحة
     _load().then((fresh) {
       if (!mounted) return;
       setState(() {
