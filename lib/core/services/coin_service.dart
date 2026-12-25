@@ -218,6 +218,61 @@ class CoinService extends ChangeNotifier {
     return const SpinWheelResult();
   }
 
+  /// يستلم مكافأة محطة من خريطة الكنز مرة واحدة فقط لكل محطة.
+  /// التتبع في users/{uid}.treasureMap.claimedStations داخل transaction،
+  /// فلا يتكرر الاستلام حتى مع اللمس المزدوج أو جهازين.
+  Future<bool> claimTreasureStation(
+      String userId, String stationId, int coinsToAward) async {
+    try {
+      var granted = false;
+      await _firestore.runTransaction((txn) async {
+        final userRef = _firestore.collection('users').doc(userId);
+        final snap = await txn.get(userRef);
+        final data = snap.data() ?? {};
+        final treasure =
+            Map<String, dynamic>.from(data['treasureMap'] as Map? ?? {});
+        final claimed = List<String>.from(
+            treasure['claimedStations'] as List? ?? const []);
+        if (claimed.contains(stationId)) return;
+        claimed.add(stationId);
+        final current = (data['coins'] as num?)?.toInt() ?? 0;
+        txn.update(userRef, {
+          'coins': current + coinsToAward,
+          'treasureMap': {'claimedStations': claimed},
+        });
+        final txRef = _firestore.collection('coin_transactions').doc();
+        txn.set(
+            txRef,
+            CoinTransaction(
+              transactionId: txRef.id,
+              userId: userId,
+              type: CoinTransactionType.reward,
+              amount: coinsToAward,
+              reason: 'خريطة الكنز: $stationId',
+              createdAt: DateTime.now(),
+            ).toFirestore());
+        final notificationRef = userRef.collection('notifications').doc();
+        txn.set(notificationRef, {
+          'type': 'coin_received',
+          'message': '+$coinsToAward كوين - خريطة الكنز',
+          'amount': coinsToAward,
+          'reason': 'خريطة الكنز: $stationId',
+          'isRead': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        granted = true;
+      });
+      if (granted) {
+        _coins += coinsToAward;
+        notifyListeners();
+      }
+      return granted;
+    } catch (e) {
+      debugPrint('[CoinService] claimTreasureStation error: $e');
+      return false;
+    }
+  }
+
   Future<WeeklyStayPlanState> getWeeklyStayPlanState(String userId) async {
     try {
       final doc = await _firestore.collection('users').doc(userId).get();

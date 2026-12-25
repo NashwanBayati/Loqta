@@ -27,6 +27,7 @@ import '../../../product/widgets/expiring_products_notification.dart';
 import '../../../services/presentation/pages/services_page.dart';
 import '../../../services/presentation/pages/service_details_page.dart';
 import '../../../coins/pages/coin_wallet_page.dart';
+import '../../../coins/pages/treasure_map_page.dart';
 import '../../../../core/services/coin_service.dart';
 
 enum _DiscoverPriceFilter {
@@ -70,15 +71,6 @@ class _HomePageState extends State<HomePage>
   int _discoverResultCount = 0;
   bool _showDiscoverAdBanner = true;
 
-  // ── Spin wheel state ──────────────────────────────────────────────────────
-  late AnimationController _spinController;
-  late Animation<double> _spinAnimation;
-  double _wheelRotation = 0;
-  bool _isSpinning = false;
-  bool _hasSpunToday = false;
-  int? _lastWonCoins;
-  bool _isCheckingSpinStatus = true;
-
   // Pagination state
   late ValueNotifier<int> _itemsToShow;
   static const int _itemsPerPage = 10;
@@ -114,10 +106,6 @@ class _HomePageState extends State<HomePage>
               _currentIndex = index;
             });
             _syncWeeklyStayTimer();
-            if (index == 1) {
-              final uid = context.read<EnhancedAuthService>().user?.uid;
-              if (uid != null) _checkSpinStatus(uid);
-            }
           }
         },
         items: [
@@ -157,220 +145,11 @@ class _HomePageState extends State<HomePage>
       body: currentUserId == null
           ? Center(
               child: Text(
-                'سجل الدخول لتدوير عجلة الحظ',
+                'سجل الدخول لتبدأ خريطة الكنز',
                 style: AppTextStyles.bodyLarge,
               ),
             )
-          : _isCheckingSpinStatus
-              ? const Center(child: CircularProgressIndicator())
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-                  child: Column(
-                    children: [
-                      // ── Header ──────────────────────────────────────────
-                      Text(
-                        'عجلة الحظ اليومية',
-                        style: AppTextStyles.titleLarge.copyWith(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 26,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'أدِر العجلة مرة واحدة كل يوم واربح كوينز',
-                        style: AppTextStyles.bodyMedium.copyWith(
-                          color: Colors.grey,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 36),
-
-                      // ── Wheel + pointer ──────────────────────────────────
-                      Stack(
-                        alignment: Alignment.topCenter,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 18),
-                            child: AnimatedBuilder(
-                              animation: _spinController,
-                              builder: (_, __) => CustomPaint(
-                                size: const Size(300, 300),
-                                painter: _SpinWheelPainter(
-                                  rotation: _wheelRotation,
-                                  segments: _kWheelSegments,
-                                ),
-                              ),
-                            ),
-                          ),
-                          // Pointer arrow at top centre
-                          Container(
-                            width: 28,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: const BorderRadius.only(
-                                bottomLeft: Radius.circular(6),
-                                bottomRight: Radius.circular(6),
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.25),
-                                  blurRadius: 6,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: const Icon(
-                              Icons.arrow_drop_down,
-                              color: Colors.red,
-                              size: 34,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 28),
-
-                      // ── Status / result banner ───────────────────────────
-                      if (_hasSpunToday)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 14),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.10),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: AppColors.primary.withValues(alpha: 0.30),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(Icons.toll,
-                                  color: Color(0xFFF97316), size: 22),
-                              const SizedBox(width: 8),
-                              Text(
-                                _lastWonCoins != null
-                                    ? 'ربحت $_lastWonCoins كوين اليوم! 🎉'
-                                    : 'لقد دورت العجلة اليوم. عد غداً!',
-                                style: AppTextStyles.titleSmall.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.primary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      const SizedBox(height: 20),
-
-                      // ── Spin button ──────────────────────────────────────
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: _hasSpunToday || _isSpinning
-                              ? null
-                              : () => _doSpin(currentUserId),
-                          icon: _isSpinning
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(Icons.casino),
-                          label: Text(
-                            _hasSpunToday
-                                ? 'عد غداً للتدوير مجدداً'
-                                : _isSpinning
-                                    ? 'جاري التدوير...'
-                                    : 'أدِر العجلة',
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: Colors.white,
-                            disabledBackgroundColor:
-                                AppColors.primary.withValues(alpha: 0.35),
-                            padding: const EdgeInsets.symmetric(vertical: 18),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            textStyle: AppTextStyles.titleSmall.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 32),
-
-                      // ── Prize legend ─────────────────────────────────────
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(18),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: AppColors.primary.withValues(alpha: 0.20),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'الجوائز المتاحة',
-                              style: AppTextStyles.titleSmall.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: _kWheelSegments.map((s) {
-                                return Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: s.color.withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                        color: s.color.withValues(alpha: 0.50)),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        s.coins >= 500
-                                            ? Icons.stars
-                                            : Icons.toll,
-                                        size: 14,
-                                        color: s.color,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${s.coins} كوين',
-                                        style: TextStyle(
-                                          color: s.color,
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+          : TreasureMapPage(userId: currentUserId),
     );
   }
 
@@ -1396,14 +1175,6 @@ class _HomePageState extends State<HomePage>
     _searchController = TextEditingController();
     _scrollController = ScrollController();
     _itemsToShow = ValueNotifier(24);
-    _spinController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 4200),
-    );
-    _spinAnimation = const AlwaysStoppedAnimation(0.0);
-    _spinController.addListener(() {
-      if (mounted) setState(() => _wheelRotation = _spinAnimation.value);
-    });
     HomePage.switchTab.addListener(_onSwitchTab);
     // Load data after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1428,7 +1199,6 @@ class _HomePageState extends State<HomePage>
     _searchController.dispose();
     _scrollController.dispose();
     _itemsToShow.dispose();
-    _spinController.dispose();
     super.dispose();
   }
 
@@ -1471,7 +1241,6 @@ class _HomePageState extends State<HomePage>
     await coinService.loadUserCoins(userId);
     await coinService.tryDailyLoginReward(userId);
     await _loadWeeklyStayElapsed(userId);
-    _checkSpinStatus(userId);
   }
 
   Future<void> _loadWeeklyStayElapsed(String userId) async {
@@ -1671,136 +1440,6 @@ class _HomePageState extends State<HomePage>
     return '$minutes:$seconds';
   }
 
-  // ── Spin-wheel helpers ────────────────────────────────────────────────
-
-  Future<void> _checkSpinStatus(String userId) async {
-    if (!mounted) return;
-    setState(() => _isCheckingSpinStatus = true);
-    final prefs = await SharedPreferences.getInstance();
-    final key = 'daily_spin_$userId';
-    final today = DateTime.now();
-    final lastStr = prefs.getString(key);
-    bool spunToday = false;
-    if (lastStr != null) {
-      final last = DateTime.parse(lastStr);
-      spunToday = last.year == today.year &&
-          last.month == today.month &&
-          last.day == today.day;
-    }
-    if (mounted) {
-      setState(() {
-        _hasSpunToday = spunToday;
-        if (!spunToday) _lastWonCoins = null;
-        _isCheckingSpinStatus = false;
-      });
-    }
-  }
-
-  Future<void> _doSpin(String userId) async {
-    if (_isSpinning || _hasSpunToday) return;
-
-    const segments = CoinRewards.spinWheelSegments;
-    final n = segments.length;
-    final segmentAngle = 2 * math.pi / n;
-    final rand = math.Random();
-    final targetSegment = rand.nextInt(n);
-
-    // Calculate landing angle so the target segment's centre sits under pointer
-    double landingAngle = -(targetSegment + 0.5) * segmentAngle;
-    landingAngle = landingAngle % (2 * math.pi);
-    if (landingAngle < 0) landingAngle += 2 * math.pi;
-
-    final currentMod = _wheelRotation % (2 * math.pi);
-    double delta = landingAngle - currentMod;
-    if (delta <= 0.001) delta += 2 * math.pi;
-
-    final extraSpins = (5 + rand.nextInt(3)) * 2 * math.pi;
-    final targetAngle = _wheelRotation + extraSpins + delta;
-
-    setState(() => _isSpinning = true);
-
-    _spinAnimation = Tween<double>(
-      begin: _wheelRotation,
-      end: targetAngle,
-    ).animate(CurvedAnimation(
-      parent: _spinController,
-      curve: Curves.easeOut,
-    ));
-
-    _spinController.reset();
-    await _spinController.forward();
-
-    _wheelRotation = targetAngle;
-
-    final coinsWon = segments[targetSegment];
-    final result =
-        await context.read<CoinService>().spinDailyWheel(userId, coinsWon);
-
-    if (!mounted) return;
-    setState(() {
-      _isSpinning = false;
-      _hasSpunToday = result.success || result.alreadySpunToday;
-      if (result.success) _lastWonCoins = result.coinsWon;
-    });
-
-    if (result.success) {
-      _showSpinWinDialog(result.coinsWon);
-    }
-  }
-
-  void _showSpinWinDialog(int coins) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        contentPadding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.monetization_on,
-                color: Color(0xFFF97316), size: 72),
-            const SizedBox(height: 12),
-            Text(
-              'مبروك! 🎉',
-              style: AppTextStyles.titleLarge
-                  .copyWith(fontWeight: FontWeight.w900),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'ربحت $coins كوين',
-              style: AppTextStyles.titleMedium.copyWith(
-                color: AppColors.primary,
-                fontWeight: FontWeight.w700,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'عد غداً للحصول على فرصة جديدة!',
-              style: AppTextStyles.bodyMedium.copyWith(color: Colors.grey),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-                child: const Text('شكراً'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   String _todayKey(DateTime value) {
     return '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
@@ -2616,121 +2255,3 @@ class _HomePageState extends State<HomePage>
   }
 }
 
-// ── Spin-wheel data & painter ─────────────────────────────────────────────────
-
-class _WheelSegmentData {
-  final int coins;
-  final Color color;
-
-  const _WheelSegmentData({required this.coins, required this.color});
-}
-
-const List<_WheelSegmentData> _kWheelSegments = [
-  _WheelSegmentData(coins: 10, color: Color(0xFFF59E0B)),
-  _WheelSegmentData(coins: 50, color: Color(0xFF3B82F6)),
-  _WheelSegmentData(coins: 25, color: Color(0xFF10B981)),
-  _WheelSegmentData(coins: 10, color: Color(0xFFEC4899)),
-  _WheelSegmentData(coins: 100, color: Color(0xFF8B5CF6)),
-  _WheelSegmentData(coins: 25, color: Color(0xFF06B6D4)),
-  _WheelSegmentData(coins: 10, color: Color(0xFFEF4444)),
-  _WheelSegmentData(coins: 500, color: Color(0xFFFFD700)),
-];
-
-class _SpinWheelPainter extends CustomPainter {
-  final double rotation;
-  final List<_WheelSegmentData> segments;
-
-  const _SpinWheelPainter({required this.rotation, required this.segments});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) / 2;
-    final n = segments.length;
-    final segAngle = 2 * math.pi / n;
-
-    final borderPaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-
-    for (int i = 0; i < n; i++) {
-      final startAngle = rotation - math.pi / 2 + i * segAngle;
-
-      // Fill segment
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        startAngle,
-        segAngle,
-        true,
-        Paint()..color = segments[i].color,
-      );
-
-      // Separator line
-      final lineEnd = Offset(
-        center.dx + radius * math.cos(startAngle),
-        center.dy + radius * math.sin(startAngle),
-      );
-      canvas.drawLine(center, lineEnd, borderPaint);
-    }
-
-    // Outer border circle
-    canvas.drawCircle(center, radius, borderPaint..strokeWidth = 3);
-
-    // Labels
-    for (int i = 0; i < n; i++) {
-      final midAngle = rotation - math.pi / 2 + (i + 0.5) * segAngle;
-      final textR = radius * 0.62;
-      final tx = center.dx + textR * math.cos(midAngle);
-      final ty = center.dy + textR * math.sin(midAngle);
-
-      canvas.save();
-      canvas.translate(tx, ty);
-      canvas.rotate(midAngle + math.pi / 2);
-
-      final tp = TextPainter(
-        text: TextSpan(
-          children: [
-            TextSpan(
-              text: '${segments[i].coins}\n',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 14,
-                fontWeight: FontWeight.w900,
-                height: 1.25,
-              ),
-            ),
-            const TextSpan(
-              text: 'كوين',
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                height: 1.2,
-              ),
-            ),
-          ],
-        ),
-        textDirection: TextDirection.ltr,
-        textAlign: TextAlign.center,
-      )..layout(maxWidth: 64);
-      tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
-
-      canvas.restore();
-    }
-
-    // Centre hub
-    canvas.drawCircle(center, radius * 0.12, Paint()..color = Colors.white);
-    canvas.drawCircle(
-      center,
-      radius * 0.12,
-      Paint()
-        ..color = Colors.grey.shade300
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_SpinWheelPainter old) => old.rotation != rotation;
-}
