@@ -1,17 +1,22 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 
+/// An image ready to upload, as raw bytes so the same code works on
+/// web (where dart:io File throws "Unsupported operation: _Namespace"),
+/// Android and iOS.
 class PreparedUploadImage {
-  final File file;
-  final bool shouldDelete;
+  final Uint8List bytes;
+  final String contentType;
   final int originalSizeBytes;
   final int uploadSizeBytes;
 
   const PreparedUploadImage({
-    required this.file,
-    required this.shouldDelete,
+    required this.bytes,
+    required this.contentType,
     required this.originalSizeBytes,
     required this.uploadSizeBytes,
   });
@@ -27,6 +32,8 @@ class ImageCompressionService {
   static const List<int> _thumbDimensions = [480, 384, 320, 256, 192];
   static const List<int> _thumbQualities = [40, 30, 22, 16, 12];
 
+  /// [localPath] is a native file path on Android/iOS and a blob URL
+  /// on web (that is what image_picker returns there).
   static Future<PreparedUploadImage> prepareForUpload(
     String localPath, {
     String tempTag = 'upload',
@@ -60,12 +67,31 @@ class ImageCompressionService {
     required List<int> dimensions,
     required List<int> qualities,
   }) async {
-    final originalFile = File(localPath);
-    if (!await originalFile.exists()) {
-      throw Exception('Image file not found: $localPath');
+    // XFile.readAsBytes works on every platform: it reads the file on
+    // Android/iOS and fetches the blob URL on web. Never touch dart:io
+    // File on web, it throws Unsupported operation: _Namespace.
+    final Uint8List originalBytes = await XFile(localPath).readAsBytes();
+    final int originalSizeBytes = originalBytes.length;
+    if (originalSizeBytes == 0) {
+      throw Exception('Image file is empty: $localPath');
     }
 
-    final originalSizeBytes = await originalFile.length();
+    if (kIsWeb) {
+      // image_picker already resized the image (maxWidth/maxHeight and
+      // imageQuality at pick time), and flutter_image_compress file APIs
+      // do not exist on web, so upload the picked bytes as they are.
+      debugPrint(
+        '[IMAGE] Web upload ${_kb(originalSizeBytes)} KB (picker-resized)',
+      );
+      return PreparedUploadImage(
+        bytes: originalBytes,
+        contentType: _contentTypeOf(originalBytes),
+        originalSizeBytes: originalSizeBytes,
+        uploadSizeBytes: originalSizeBytes,
+      );
+    }
+
+    final originalFile = File(localPath);
     File bestFile = originalFile;
     bool bestIsTemporary = false;
     int bestSizeBytes = originalSizeBytes;
@@ -112,11 +138,12 @@ class ImageCompressionService {
             debugPrint(
               '[IMAGE] Compressed ${_kb(originalSizeBytes)} KB -> ${_kb(bestSizeBytes)} KB',
             );
-            return PreparedUploadImage(
-              file: bestFile,
-              shouldDelete: bestIsTemporary,
-              originalSizeBytes: originalSizeBytes,
-              uploadSizeBytes: bestSizeBytes,
+            return _readPrepared(
+              bestFile,
+              bestIsTemporary,
+              originalBytes,
+              originalSizeBytes,
+              bestSizeBytes,
             );
           }
         } catch (error) {
@@ -129,12 +156,69 @@ class ImageCompressionService {
       '[IMAGE] Best compression ${_kb(originalSizeBytes)} KB -> ${_kb(bestSizeBytes)} KB',
     );
 
-    return PreparedUploadImage(
-      file: bestFile,
-      shouldDelete: bestIsTemporary,
-      originalSizeBytes: originalSizeBytes,
-      uploadSizeBytes: bestSizeBytes,
+    return _readPrepared(
+      bestFile,
+      bestIsTemporary,
+      originalBytes,
+      originalSizeBytes,
+      bestSizeBytes,
     );
+  }
+
+  static Future<PreparedUploadImage> _readPrepared(
+    File bestFile,
+    bool bestIsTemporary,
+    Uint8List originalBytes,
+    int originalSizeBytes,
+    int bestSizeBytes,
+  ) async {
+    Uint8List bytes = originalBytes;
+    if (bestIsTemporary) {
+      bytes = await bestFile.readAsBytes();
+      await _safeDelete(bestFile);
+    }
+    return PreparedUploadImage(
+      bytes: bytes,
+      contentType: _contentTypeOf(bytes),
+      originalSizeBytes: originalSizeBytes,
+      uploadSizeBytes: bytes.length,
+    );
+  }
+
+  static String _contentTypeOf(Uint8List bytes) {
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 && // R
+        bytes[1] == 0x49 && // I
+        bytes[2] == 0x46 && // F
+        bytes[3] == 0x46 && // F
+        bytes[8] == 0x57 && // W
+        bytes[9] == 0x45 && // E
+        bytes[10] == 0x42 && // B
+        bytes[11] == 0x50) {
+      // P
+      return 'image/webp';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 && // G
+        bytes[1] == 0x49 && // I
+        bytes[2] == 0x46) {
+      // F
+      return 'image/gif';
+    }
+    return 'image/jpeg';
   }
 
   static Future<void> _safeDelete(File file) async {

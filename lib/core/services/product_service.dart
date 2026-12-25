@@ -1,8 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
-import 'dart:io';
-import 'dart:typed_data';
 import '../models/product.dart';
 import 'discover_ranking_service.dart';
 import 'image_compression_service.dart';
@@ -68,8 +66,13 @@ class ProductService extends ChangeNotifier {
       if (images.isNotEmpty && sellerId.isNotEmpty) {
         for (int i = 0; i < images.length; i++) {
           final localPath = images[i];
-          final file = File(localPath);
-          if (await file.exists()) {
+          if (localPath.startsWith('http')) {
+            // Already a remote URL (e.g. editing), keep it as is.
+            uploadedImageUrls.add(localPath);
+            if (i == 0 && discoverThumbUrl.isEmpty) {
+              discoverThumbUrl = localPath;
+            }
+          } else if (localPath.isNotEmpty) {
             final fileName = 'product_${productId}_$i.jpg';
             final downloadUrl = await _uploadImageToStorage(
               localPath: localPath,
@@ -91,7 +94,9 @@ class ProductService extends ChangeNotifier {
       }
 
       // Fallback: if no images uploaded, try to upload main imageUrl
-      if (uploadedImageUrls.isEmpty && imageUrl.isNotEmpty) {
+      if (uploadedImageUrls.isEmpty &&
+          imageUrl.isNotEmpty &&
+          !imageUrl.startsWith('http')) {
         try {
           final mainUrl = await _uploadImageToStorage(
             localPath: imageUrl,
@@ -210,16 +215,17 @@ class ProductService extends ChangeNotifier {
     required String storagePath,
     required String tempTag,
   }) async {
-    PreparedUploadImage? prepared;
     try {
-      prepared = await ImageCompressionService.prepareForUpload(
+      final prepared = await ImageCompressionService.prepareForUpload(
         localPath,
         tempTag: tempTag,
       );
 
-      final Uint8List bytes = await prepared.file.readAsBytes();
       final ref = _storage.ref(storagePath);
-      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
+      await ref.putData(
+        prepared.bytes,
+        SettableMetadata(contentType: prepared.contentType),
+      );
 
       final downloadUrl = await ref.getDownloadURL();
       debugPrint(
@@ -231,12 +237,6 @@ class ProductService extends ChangeNotifier {
       throw Exception(_mapStorageExceptionToMessage(e));
     } catch (e) {
       throw Exception('خطأ في رفع الصورة: $e');
-    } finally {
-      if (prepared?.shouldDelete == true) {
-        try {
-          await prepared!.file.delete();
-        } catch (_) {}
-      }
     }
   }
 
@@ -245,24 +245,20 @@ class ProductService extends ChangeNotifier {
     required String storagePath,
     required String tempTag,
   }) async {
-    PreparedUploadImage? prepared;
     try {
-      prepared = await ImageCompressionService.prepareForDiscoverThumbnail(
+      final prepared =
+          await ImageCompressionService.prepareForDiscoverThumbnail(
         localPath,
         tempTag: tempTag,
       );
-      final Uint8List bytes = await prepared.file.readAsBytes();
       final ref = _storage.ref(storagePath);
-      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
+      await ref.putData(
+        prepared.bytes,
+        SettableMetadata(contentType: prepared.contentType),
+      );
       return await ref.getDownloadURL();
     } on FirebaseException catch (e) {
       throw Exception(_mapStorageExceptionToMessage(e));
-    } finally {
-      if (prepared?.shouldDelete == true) {
-        try {
-          await prepared!.file.delete();
-        } catch (_) {}
-      }
     }
   }
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -27,6 +28,37 @@ const Map<String, String> categoriesEn = {
   'home': 'Home & Kitchen',
   'other': 'Other',
 };
+
+/// Preview for a picked/stored image path without touching dart:io on
+/// web, where File throws "Unsupported operation: _Namespace".
+/// Remote and blob URLs render with Image.network; native file paths
+/// use Image.file only off web.
+Widget loqtaImagePreview(
+  String path, {
+  BoxFit fit = BoxFit.cover,
+  Widget? fallback,
+}) {
+  final Widget errorWidget = fallback ??
+      const ColoredBox(
+        color: Colors.white,
+        child: Icon(Icons.broken_image_outlined),
+      );
+  if (path.startsWith('http') || path.startsWith('blob:')) {
+    return Image.network(
+      path,
+      fit: fit,
+      errorBuilder: (context, error, stackTrace) => errorWidget,
+    );
+  }
+  if (!kIsWeb && path.isNotEmpty && File(path).existsSync()) {
+    return Image.file(
+      File(path),
+      fit: fit,
+      errorBuilder: (context, error, stackTrace) => errorWidget,
+    );
+  }
+  return errorWidget;
+}
 
 class UserProduct {
   final String id;
@@ -659,12 +691,14 @@ class _MyProductsPageState extends State<MyProductsPage> {
                               child: Container(
                                 width: double.infinity,
                                 color: Colors.grey[300],
-                                child: product.imagePaths.isNotEmpty &&
-                                        File(product.imagePaths.first)
-                                            .existsSync()
-                                    ? Image.file(
-                                        File(product.imagePaths.first),
-                                        fit: BoxFit.cover,
+                                child: product.imagePaths.isNotEmpty
+                                    ? loqtaImagePreview(
+                                        product.imagePaths.first,
+                                        fallback: Icon(
+                                          Icons.image_outlined,
+                                          size: 48,
+                                          color: Colors.grey[600],
+                                        ),
                                       )
                                     : Icon(
                                         Icons.image_outlined,
@@ -1046,17 +1080,8 @@ class _AddProductDialogState extends State<_AddProductDialog> {
                                 Positioned.fill(
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(6),
-                                    child: Image.file(
-                                      File(selectedImagePaths[index]),
-                                      fit: BoxFit.cover,
-                                      errorBuilder:
-                                          (context, error, stackTrace) {
-                                        return const ColoredBox(
-                                          color: Colors.white,
-                                          child:
-                                              Icon(Icons.broken_image_outlined),
-                                        );
-                                      },
+                                    child: loqtaImagePreview(
+                                      selectedImagePaths[index],
                                     ),
                                   ),
                                 ),

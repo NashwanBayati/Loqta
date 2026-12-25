@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-import 'dart:io';
+import 'dart:typed_data';
 
 import '../../../../core/services/product_service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
@@ -36,7 +36,9 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
   final _deliveryPriceController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
-  final List<File> _selectedImages = [];
+  final List<XFile> _selectedImages = [];
+  // Bytes for preview on web and native alike.
+  final List<Uint8List?> _selectedImageBytes = [];
   final ImagePicker _imagePicker = ImagePicker();
   String _category = 'cars';
   String _condition = 'used';
@@ -132,10 +134,19 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
       );
 
       if (images.isNotEmpty) {
+        final picked = images.take(remaining).toList();
+        final pickedBytes = <Uint8List?>[];
+        for (final img in picked) {
+          try {
+            pickedBytes.add(await img.readAsBytes());
+          } catch (_) {
+            pickedBytes.add(null);
+          }
+        }
+        if (!mounted) return;
         setState(() {
-          _selectedImages.addAll(
-            images.take(remaining).map((img) => File(img.path)),
-          );
+          _selectedImages.addAll(picked);
+          _selectedImageBytes.addAll(pickedBytes);
         });
 
         if (images.length > remaining) {
@@ -164,8 +175,16 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
         imageQuality: 80,
       );
       if (image != null) {
+        Uint8List? bytes;
+        try {
+          bytes = await image.readAsBytes();
+        } catch (_) {
+          bytes = null;
+        }
+        if (!mounted) return;
         setState(() {
-          _selectedImages.add(File(image.path));
+          _selectedImages.add(image);
+          _selectedImageBytes.add(bytes);
         });
       }
     } catch (e) {
@@ -176,6 +195,9 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
   void _removeImage(int index) {
     setState(() {
       _selectedImages.removeAt(index);
+      if (index < _selectedImageBytes.length) {
+        _selectedImageBytes.removeAt(index);
+      }
     });
   }
 
@@ -410,7 +432,10 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
                                 scrollDirection: Axis.horizontal,
                                 itemCount: _selectedImages.length,
                                 itemBuilder: (context, index) {
-                                  final img = _selectedImages[index];
+                                  final imgBytes =
+                                      index < _selectedImageBytes.length
+                                          ? _selectedImageBytes[index]
+                                          : null;
                                   return Stack(
                                     children: [
                                       Container(
@@ -424,10 +449,18 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
                                         child: ClipRRect(
                                           borderRadius:
                                               BorderRadius.circular(8),
-                                          child: Image.file(
-                                            img,
-                                            fit: BoxFit.cover,
-                                          ),
+                                          child: imgBytes != null
+                                              ? Image.memory(
+                                                  imgBytes,
+                                                  fit: BoxFit.cover,
+                                                )
+                                              : const ColoredBox(
+                                                  color: Colors.white,
+                                                  child: Icon(
+                                                    Icons
+                                                        .broken_image_outlined,
+                                                  ),
+                                                ),
                                         ),
                                       ),
                                       Positioned(

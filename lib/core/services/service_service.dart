@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/service.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-import 'dart:io';
 import 'discover_ranking_service.dart';
 import 'image_compression_service.dart';
 
@@ -111,8 +110,12 @@ class ServiceService {
     if (service.images.isNotEmpty && service.ownerId.isNotEmpty) {
       for (int i = 0; i < service.images.length; i++) {
         final localPath = service.images[i];
-        final file = File(localPath);
-        if (await file.exists()) {
+        if (localPath.startsWith('http')) {
+          uploadedImageUrls.add(localPath);
+          if (i == 0 && discoverThumbUrl.isEmpty) {
+            discoverThumbUrl = localPath;
+          }
+        } else if (localPath.isNotEmpty) {
           final fileName = 'service_${doc.id}_$i.jpg';
           final downloadUrl = await _uploadImageToStorage(
             localPath: localPath,
@@ -184,8 +187,7 @@ class ServiceService {
         continue;
       }
 
-      final file = File(path);
-      if (await file.exists()) {
+      if (path.isNotEmpty) {
         final fileName = 'service_${service.id}_$i.jpg';
         final downloadUrl = await _uploadImageToStorage(
           localPath: path,
@@ -230,25 +232,20 @@ class ServiceService {
     required String storagePath,
     required String tempTag,
   }) async {
-    PreparedUploadImage? prepared;
-
     try {
-      prepared = await ImageCompressionService.prepareForUpload(
+      final prepared = await ImageCompressionService.prepareForUpload(
         localPath,
         tempTag: tempTag,
       );
 
       final ref = FirebaseStorage.instance.ref().child(storagePath);
-      await ref.putFile(prepared.file);
+      await ref.putData(
+        prepared.bytes,
+        SettableMetadata(contentType: prepared.contentType),
+      );
       return await ref.getDownloadURL();
     } on FirebaseException catch (e) {
       throw Exception(_mapStorageExceptionToMessage(e));
-    } finally {
-      if (prepared?.shouldDelete == true) {
-        try {
-          await prepared!.file.delete();
-        } catch (_) {}
-      }
     }
   }
 
@@ -257,25 +254,20 @@ class ServiceService {
     required String storagePath,
     required String tempTag,
   }) async {
-    PreparedUploadImage? prepared;
-
     try {
-      prepared = await ImageCompressionService.prepareForDiscoverThumbnail(
+      final prepared = await ImageCompressionService.prepareForDiscoverThumbnail(
         localPath,
         tempTag: tempTag,
       );
 
       final ref = FirebaseStorage.instance.ref().child(storagePath);
-      await ref.putFile(prepared.file);
+      await ref.putData(
+        prepared.bytes,
+        SettableMetadata(contentType: prepared.contentType),
+      );
       return await ref.getDownloadURL();
     } on FirebaseException catch (e) {
       throw Exception(_mapStorageExceptionToMessage(e));
-    } finally {
-      if (prepared?.shouldDelete == true) {
-        try {
-          await prepared!.file.delete();
-        } catch (_) {}
-      }
     }
   }
 

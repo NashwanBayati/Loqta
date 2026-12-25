@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-import 'dart:io';
 import 'dart:typed_data';
 
 import '../../../../core/services/image_compression_service.dart';
@@ -18,26 +17,16 @@ class _ProductPostFormState extends State<ProductPostForm> {
     Future<List<String>> _uploadImages() async {
       List<String> downloadUrls = [];
       for (final img in _images) {
-        PreparedUploadImage? prepared;
         final fileName = DateTime.now().millisecondsSinceEpoch.toString() + '_' + img.name;
         final ref = FirebaseStorage.instance.ref().child('product_images/$fileName');
-        try {
-          prepared = await ImageCompressionService.prepareForUpload(
-            img.path,
-            tempTag: 'product_form',
-          );
-          final Uint8List bytes = await prepared.file.readAsBytes();
-          await ref.putData(
-            bytes,
-            SettableMetadata(contentType: 'image/jpeg'),
-          );
-        } finally {
-          if (prepared?.shouldDelete == true) {
-            try {
-              await prepared!.file.delete();
-            } catch (_) {}
-          }
-        }
+        final prepared = await ImageCompressionService.prepareForUpload(
+          img.path,
+          tempTag: 'product_form',
+        );
+        await ref.putData(
+          prepared.bytes,
+          SettableMetadata(contentType: prepared.contentType),
+        );
         final url = await ref.getDownloadURL();
         downloadUrls.add(url);
       }
@@ -190,9 +179,22 @@ class _ProductPostFormState extends State<ProductPostForm> {
                                         ),
                                         child: ClipRRect(
                                           borderRadius: BorderRadius.circular(8),
-                                          child: Image.file(
-                                            File(img.path),
-                                            fit: BoxFit.cover,
+                                          child: FutureBuilder<Uint8List>(
+                                            future: img.readAsBytes(),
+                                            builder: (context, snapshot) {
+                                              if (snapshot.hasData) {
+                                                return Image.memory(
+                                                  snapshot.data!,
+                                                  fit: BoxFit.cover,
+                                                );
+                                              }
+                                              return const ColoredBox(
+                                                color: Colors.white,
+                                                child: Icon(
+                                                  Icons.image_outlined,
+                                                ),
+                                              );
+                                            },
                                           ),
                                         ),
                                       ),
