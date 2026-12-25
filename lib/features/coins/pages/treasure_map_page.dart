@@ -134,24 +134,52 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
     );
   }
 
+  _Progress? _progress;
+
   Future<void> _claim(_Station station) async {
+    if (_claimingId != null) return;
     setState(() => _claimingId = station.id);
-    final ok = await context
-        .read<CoinService>()
-        .claimTreasureStation(widget.userId, station.id, station.coins);
+    var ok = false;
+    try {
+      ok = await context
+          .read<CoinService>()
+          .claimTreasureStation(widget.userId, station.id, station.coins)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      ok = false;
+    } finally {
+      if (mounted) setState(() => _claimingId = null);
+    }
     if (!mounted) return;
-    setState(() {
-      _claimingId = null;
-      _future = _load();
-    });
+    if (ok && _progress != null) {
+      // تحديث فوري محلي دون إعادة تحميل الصفحة كلها (لا spinner كامل)
+      final p = _progress!;
+      setState(() {
+        _progress = _Progress(
+          p.coins + station.coins,
+          {...p.claimed, station.id},
+          p.done,
+          p.detail,
+        );
+        _future = Future.value(_progress);
+      });
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(ok
             ? 'مبروك! +${station.coins} كوين من محطة «${station.title}» 🎉'
-            : 'هذه المحطة مستلمة أصلاً أو حدث خطأ، جرّب مجدداً'),
+            : 'تعذر الاستلام الآن، تحقق من الاتصال وجرّب مجدداً'),
         backgroundColor: ok ? _kOrange : null,
       ),
     );
+    // مزامنة صامتة بالخلفية دون حجب الواجهة
+    _load().then((fresh) {
+      if (!mounted) return;
+      setState(() {
+        _progress = fresh;
+        _future = Future.value(fresh);
+      });
+    }).catchError((_) {});
   }
 
   @override
@@ -185,6 +213,7 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
             );
           }
           final progress = snapshot.data!;
+          _progress = progress;
           final claimedCount = _kStations
               .where((s) => progress.claimed.contains(s.id))
               .length;

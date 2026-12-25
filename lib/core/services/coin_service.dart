@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:async';
 import 'dart:math';
 
 import '../models/coin_transaction.dart';
@@ -261,12 +262,35 @@ class CoinService extends ChangeNotifier {
           'createdAt': FieldValue.serverTimestamp(),
         });
         granted = true;
-      });
+      }).timeout(const Duration(seconds: 10));
       if (granted) {
         _coins += coinsToAward;
         notifyListeners();
       }
       return granted;
+    } on TimeoutException {
+      // على الويب قد تُطبَّق كتابة المعاملة دون أن يكتمل مستقبلها؛
+      // نتحقق من المستند نفسه بدل تعليق الواجهة.
+      try {
+        final snap = await _firestore
+            .collection('users')
+            .doc(userId)
+            .get(const GetOptions(source: Source.server))
+            .timeout(const Duration(seconds: 5));
+        final data = snap.data() ?? {};
+        final treasure =
+            Map<String, dynamic>.from(data['treasureMap'] as Map? ?? {});
+        final claimed = List<String>.from(
+            treasure['claimedStations'] as List? ?? const []);
+        if (claimed.contains(stationId)) {
+          _coins = (data['coins'] as num?)?.toInt() ?? _coins;
+          notifyListeners();
+          return true;
+        }
+      } catch (e) {
+        debugPrint('[CoinService] claim verify error: $e');
+      }
+      return false;
     } catch (e) {
       debugPrint('[CoinService] claimTreasureStation error: $e');
       return false;
