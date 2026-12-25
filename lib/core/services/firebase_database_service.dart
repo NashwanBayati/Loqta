@@ -10,7 +10,31 @@ import '../models/review.dart';
 import 'mock_data_service.dart';
 
 class FirebaseDatabaseService extends ChangeNotifier {
-  final DatabaseReference _database = FirebaseDatabase.instance.ref();
+  // Lazily resolved: the Firebase options for this project carry no
+  // databaseURL (the app's data lives in Firestore), so touching
+  // FirebaseDatabase.instance in a field initializer throws during
+  // construction. That made every Provider read of this service — and of
+  // FirebaseProvider, which depends on it — throw, blanking the account
+  // page and breaking logout. Only resolve the reference when a Realtime
+  // Database operation is actually attempted.
+  DatabaseReference? _databaseCache;
+  Object? _databaseError;
+
+  DatabaseReference get _database {
+    final cached = _databaseCache;
+    if (cached != null) return cached;
+    final error = _databaseError;
+    if (error != null) {
+      throw StateError('Realtime Database is not available: $error');
+    }
+    try {
+      return _databaseCache = FirebaseDatabase.instance.ref();
+    } catch (e) {
+      _databaseError = e;
+      throw StateError('Realtime Database is not available: $e');
+    }
+  }
+
   bool _isLoading = false;
 
   bool get isLoading => _isLoading;
@@ -192,7 +216,14 @@ class FirebaseDatabaseService extends ChangeNotifier {
 
   // Categories
   Stream<List<models.Category>> getCategoriesStream() {
-    return _database.child('categories').onValue.map((event) {
+    final DatabaseReference database;
+    try {
+      database = _database;
+    } catch (e) {
+      print('Categories stream unavailable: $e');
+      return Stream.value(MockDataService.getCategories());
+    }
+    return database.child('categories').onValue.map((event) {
       try {
         if (event.snapshot.value == null) {
           // Return static fallback data if database is empty
@@ -348,7 +379,15 @@ class FirebaseDatabaseService extends ChangeNotifier {
   }
 
   Stream<List<Product>> getProductsByCategoryStream(String categoryId) {
-    return _database.child('products').onValue.map((event) {
+    final DatabaseReference database;
+    try {
+      database = _database;
+    } catch (e) {
+      print('Products stream unavailable: $e');
+      return Stream.value(
+          MockDataService.getProductsByCategory(categoryId));
+    }
+    return database.child('products').onValue.map((event) {
       try {
         List<Product> allProducts;
 
@@ -404,7 +443,14 @@ class FirebaseDatabaseService extends ChangeNotifier {
 
   // Products
   Stream<List<Product>> getProductsStream() {
-    return _database.child('products').onValue.map((event) {
+    final DatabaseReference database;
+    try {
+      database = _database;
+    } catch (e) {
+      print('Products stream unavailable: $e');
+      return Stream.value(MockDataService.getProducts());
+    }
+    return database.child('products').onValue.map((event) {
       if (event.snapshot.value == null) {
         // Return static fallback data if database is empty
         return MockDataService.getProducts();
