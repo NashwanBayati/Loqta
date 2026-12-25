@@ -219,6 +219,30 @@ class _EditHomeAddressesPageState extends State<EditHomeAddressesPage> {
     _saveAddresses();
   }
 
+  Future<void> _setManualLocation(int homeNumber, IraqGovernorate g) async {
+    setState(() {
+      if (homeNumber == 1) {
+        _governorate1 = g.nameArabic;
+        _lat1 = g.centerLat;
+        _lng1 = g.centerLng;
+      } else {
+        _governorate2 = g.nameArabic;
+        _lat2 = g.centerLat;
+        _lng2 = g.centerLng;
+      }
+    });
+    await _saveAddresses();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('تم حفظ ${g.nameArabic}'),
+          backgroundColor: Colors.green,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -243,7 +267,7 @@ class _EditHomeAddressesPageState extends State<EditHomeAddressesPage> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'اضغط GPS لحفظ موقعك. سيتم إرسال الموقع المحفوظ في المحادثات.',
+                      'اختر محافظتك يدوياً من القائمة، أو اضغط GPS لحفظ موقعك الدقيق. الموقع المحفوظ يُستخدم للنشر ويُرسل في المحادثات.',
                       style: TextStyle(
                         color: Colors.blue.shade700,
                         fontSize: 14,
@@ -269,6 +293,7 @@ class _EditHomeAddressesPageState extends State<EditHomeAddressesPage> {
             isLoading: _isLoading1,
             onCapture: () => _captureLocation(1),
             onClear: () => _clearLocation(1),
+            onManualSelect: (g) => _setManualLocation(1, g),
           ),
 
           const SizedBox(height: 20),
@@ -284,6 +309,7 @@ class _EditHomeAddressesPageState extends State<EditHomeAddressesPage> {
             isLoading: _isLoading2,
             onCapture: () => _captureLocation(2),
             onClear: () => _clearLocation(2),
+            onManualSelect: (g) => _setManualLocation(2, g),
           ),
 
           const SizedBox(height: 40),
@@ -302,6 +328,7 @@ class _EditHomeAddressesPageState extends State<EditHomeAddressesPage> {
     required bool isLoading,
     required VoidCallback onCapture,
     required VoidCallback onClear,
+    required ValueChanged<IraqGovernorate> onManualSelect,
   }) {
     final hasLocation =
         governorate != null && latitude != null && longitude != null;
@@ -413,6 +440,37 @@ class _EditHomeAddressesPageState extends State<EditHomeAddressesPage> {
               ),
 
             const SizedBox(height: 16),
+
+            // Manual governorate picker (no GPS needed)
+            DropdownButtonFormField<String>(
+              value: IraqGovernorates.arabicNames.contains(governorate)
+                  ? governorate
+                  : null,
+              decoration: InputDecoration(
+                labelText: 'اختر المحافظة يدوياً (بدون GPS)',
+                prefixIcon: const Icon(Icons.map_outlined),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                filled: true,
+                fillColor: Colors.white,
+              ),
+              items: IraqGovernorates.all
+                  .map(
+                    (g) => DropdownMenuItem<String>(
+                      value: g.nameArabic,
+                      child: Text(g.nameArabic),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (name) {
+                if (name == null) return;
+                final g = IraqGovernorates.findByArabicName(name);
+                if (g != null) onManualSelect(g);
+              },
+            ),
+
+            const SizedBox(height: 12),
 
             // Buttons Row
             Row(

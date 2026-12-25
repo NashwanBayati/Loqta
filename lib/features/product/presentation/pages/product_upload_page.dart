@@ -388,7 +388,7 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
                   children: [
                     // Bilderbereich wie Dienst
                     const Text(
-                      'الصور (اختياري - حتى 3 صور)',
+                      'الصور (مطلوبة - صورة واحدة على الأقل، حتى 3 صور)',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
