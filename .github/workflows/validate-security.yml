@@ -1,7 +1,7 @@
 name: Validate security candidate (no deployment)
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'nono/security-foundation-20261226']
 permissions: {contents: read}
 jobs:
   flutter:
