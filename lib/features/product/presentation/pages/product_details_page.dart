@@ -8,6 +8,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../../../core/models/product.dart';
+import '../../../../core/services/editorial_picks_service.dart';
+import '../../../../core/widgets/editorial_admin_action.dart';
+import '../../../../core/widgets/paid_boost_confirmation.dart';
 import '../../../../core/constants/iraq_governorates.dart';
 import 'package:nba_markt/core/services/enhanced_auth_service.dart';
 import 'package:nba_markt/core/services/coin_service.dart';
@@ -123,6 +126,13 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   bool _isLiking = false;
   int _likeCount = 0;
   DateTime? _boostUntilLocal;
+  bool _boostBusy = false;
+
+  bool _canEditEditorial() {
+    final auth = context.read<EnhancedAuthService>();
+    return auth.user != null && !auth.isGuest && auth.appUser?.isAdmin == true &&
+      auth.appUser?.userId == auth.user?.uid;
+  }
 
   bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
   String _tr(String ar, String en) => _isArabic ? ar : en;
@@ -158,6 +168,10 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
       appBar: CustomAppBar(
         title: widget.product.name,
         actions: [
+          if (_canEditEditorial())
+            EditorialAdminAction(kind: EditorialListingKind.product,
+              listingId: widget.product.id, title: widget.product.name,
+              stillAuthorized: _canEditEditorial),
           IconButton(
             icon: Icon(
               _isLiked ? Icons.thumb_up : Icons.thumb_up_outlined,
@@ -415,10 +429,10 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: _boostProduct,
+                        onPressed: _boostBusy ? null : _boostProduct,
                         icon: const Icon(Icons.rocket_launch),
-                        label: Text(_tr('روّج المنتج (30 عملة)',
-                            'Boost Product (30 coins)')),
+                        label: Text(_tr('ترويج مدفوع (30 عملة)',
+                            'Paid boost (30 coins)')),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -496,9 +510,15 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   }
 
   Future<void> _boostProduct() async {
+    if (_boostBusy) return;
     final userId = context.read<EnhancedAuthService>().user?.uid;
     if (userId == null) return;
-    final result = await context.read<CoinService>().boostProductPost(
+    setState(() => _boostBusy = true);
+    try {
+    final coinService = context.read<CoinService>();
+    final ok = await confirmPaidBoost(context, balance: coinService.isLoading ? null : coinService.coins);
+    if (!ok || !mounted || context.read<EnhancedAuthService>().user?.uid != userId) return;
+    final result = await coinService.boostProductPost(
           userId: userId,
           productId: widget.product.id,
         );
@@ -519,6 +539,10 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
       });
     }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('تعذر تنفيذ العملية', 'Could not complete action'))));
+    } finally { if (mounted) setState(() => _boostBusy = false); }
   }
 
   @override

@@ -167,16 +167,26 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
     final isBoostActive =
         boostUntil != null && boostUntil.isAfter(DateTime.now());
 
+    final colors = Theme.of(context).colorScheme;
     return Material(
-      color: Theme.of(context).cardColor,
-      borderRadius: BorderRadius.circular(12),
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: widget.onTap,
         borderRadius: BorderRadius.circular(12),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: Stack(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
               Positioned.fill(
                 child: resolvedImageUrl.isNotEmpty
                     ? (resolvedImageUrl.startsWith('http://') ||
@@ -203,23 +213,9 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                           )
                     : _buildFallbackImage(),
               ),
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.black.withValues(alpha: 0.04),
-                        Colors.black.withValues(alpha: 0.45),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
+              PositionedDirectional(
                 top: 8,
-                right: 8,
+                end: 8,
                 child: GestureDetector(
                   onTap: () async {
                     final previous = _isFavorite;
@@ -258,9 +254,9 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                 ),
               ),
               if (isBoostActive)
-                Positioned(
+                PositionedDirectional(
                   top: 8,
-                  left: 8,
+                  start: 8,
                   child: Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -298,9 +294,9 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                   ),
                 ),
               if (imageCount > 1)
-                Positioned(
+                PositionedDirectional(
                   top: isBoostActive ? 40 : 8,
-                  left: 8,
+                  start: 8,
                   child: Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -329,24 +325,32 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                     ),
                   ),
                 ),
-              Positioned(
-                left: 8,
-                right: 8,
-                bottom: 8,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              PositionedDirectional(
+                bottom: 6,
+                start: 6,
+                child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.94),
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        blurRadius: 4,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
+                    borderRadius: BorderRadius.circular(7),
+                    color: isProduct ? colors.surface : const Color(0xFF116C7A),
                   ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    child: Text(
+                      isProduct
+                          ? (listingText.isNotEmpty ? listingText : (isArabic ? 'منتج' : 'Product'))
+                          : (isArabic ? 'خدمة' : 'Service'),
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
+                        color: isProduct ? colors.onSurface : Colors.white),
+                    ),
+                  ),
+                ),
+              ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -358,32 +362,35 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                         style: AppTextStyles.titleSmall.copyWith(
                           fontWeight: FontWeight.w700,
                           fontSize: 12,
-                          color: Colors.black,
+                          color: colors.onSurface,
                         ),
                       ),
                       const SizedBox(height: 2),
+                      Text(
+                        priceText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.bodyMedium.copyWith(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0xFFFFB871)
+                              : const Color(0xFFB54708),
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
                       Row(
                         children: [
+                          Icon(Icons.location_on_outlined, size: 13, color: colors.onSurfaceVariant),
+                          const SizedBox(width: 3),
                           Expanded(
                             child: Text(
                               locationText,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: AppTextStyles.labelSmall.copyWith(
-                                color: Colors.grey[700],
+                                color: colors.onSurfaceVariant,
                                 fontSize: 10,
                               ),
-                            ),
-                          ),
-                          Text(
-                            priceText,
-                            style: AppTextStyles.bodySmall.copyWith(
-                              color: Theme.of(context).brightness ==
-                                      Brightness.dark
-                                  ? const Color(0xFFD4AF37)
-                                  : AppColors.primary,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11,
                             ),
                           ),
                         ],
@@ -399,12 +406,14 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppTextStyles.labelSmall.copyWith(
-                              color: Colors.grey[700],
+                              color: colors.onSurfaceVariant,
                               fontSize: 10,
                             ),
                           ),
                         ),
                       const SizedBox(height: 3),
+                      Divider(height: 1, color: colors.outlineVariant),
+                      const SizedBox(height: 4),
                       Row(
                         children: [
                           GestureDetector(
@@ -449,16 +458,16 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                                 ),
                                 const SizedBox(width: 2),
                                 Text(
-                                  _likeCount.toString(),
+                                  _fmtNum(_likeCount),
                                   style: AppTextStyles.labelSmall.copyWith(
-                                    color: Colors.grey[700],
+                                    color: colors.onSurfaceVariant,
                                     fontSize: 10,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const Spacer(),
                           Icon(
                             Icons.remove_red_eye,
                             size: 12,
@@ -466,9 +475,9 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                           ),
                           const SizedBox(width: 2),
                           Text(
-                            viewCount.toString(),
+                            _fmtNum(viewCount),
                             style: AppTextStyles.labelSmall.copyWith(
-                              color: Colors.grey[700],
+                              color: colors.onSurfaceVariant,
                               fontSize: 10,
                             ),
                           ),
@@ -476,7 +485,6 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                       ),
                     ],
                   ),
-                ),
               ),
             ],
           ),
