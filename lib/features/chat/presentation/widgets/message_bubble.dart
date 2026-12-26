@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/chat_message.dart';
 import '../../constants/chat_constants.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show DateFormat;
 
 class MessageBubble extends StatelessWidget {
   final ChatMessage message;

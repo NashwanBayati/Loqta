@@ -11,7 +11,7 @@ import '../../../../core/models/product.dart';
 import '../../../../core/models/service.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show NumberFormat;
 import '../../../../core/utils/whatsapp_number.dart';
 import '../../../../core/services/whatsapp_contact_store.dart';
 import '../../../../core/services/saved_location_store.dart';
