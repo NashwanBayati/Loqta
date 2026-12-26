@@ -21,6 +21,7 @@ import '../../../chat/presentation/pages/chat_migration_page.dart';
 import '../../../wishlist/presentation/pages/wishlist_page.dart';
 import '../../../support/presentation/pages/contact_admin_page.dart';
 import '../widgets/account_contact_links.dart';
+import '../widgets/account_settings_action_tile.dart';
 import 'edit_profile_page.dart';
 import 'edit_home_addresses_page.dart';
 import 'my_products_page.dart';
@@ -168,7 +169,7 @@ class _AccountPageState extends State<AccountPage> {
           key: const Key('account-settings'),
           tooltip: l10n.settings,
           icon: const Icon(Icons.settings_outlined, color: LoqtaColors.orange),
-          onPressed: () => _showSettingsModal(context, l10n),
+          onPressed: () => _showSettingsModal(context),
         ),
       ]),
       body: ListView(
@@ -263,7 +264,7 @@ class _AccountPageState extends State<AccountPage> {
           ),
           const SizedBox(height: 6),
           TextButton.icon(
-            onPressed: () => _showSettingsModal(context, l10n),
+            onPressed: () => _showSettingsModal(context),
             icon: const Icon(Icons.settings_outlined),
             label: Text(l10n.settings),
           ),
@@ -415,8 +416,8 @@ class _AccountPageState extends State<AccountPage> {
           _buildMenuItem(
             context: context,
             icon: Icons.home_outlined,
-            title: 'المواقع المحفوظة',
-            subtitle: 'إدارة موقع المنزل والعمل للمشاركة في الدردشة',
+            title: _tr('المواقع المحفوظة', 'Saved locations'),
+            subtitle: _tr('إدارة موقع المنزل والعمل للمشاركة في الدردشة', 'Manage home and work locations for sharing in chats'),
             onTap: () {
               Navigator.push(
                 context,
@@ -539,7 +540,7 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
-  void _showSettingsModal(BuildContext context, AppLocalizations l10n) {
+  void _showSettingsModal(BuildContext context) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -553,6 +554,7 @@ class _AccountPageState extends State<AccountPage> {
           minChildSize: 0.4,
           maxChildSize: 0.95,
           builder: (context, scrollController) {
+            final l10n = AppLocalizations.of(context)!;
             return Column(
               children: [
                 // Header
@@ -713,38 +715,14 @@ class _AccountPageState extends State<AccountPage> {
                           ),
                         ),
                         // Addresses
-                        ListTile(
-                          leading: Icon(
-                            Icons.home_outlined,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                          title: Text(
-                            'المواقع المحفوظة',
-                            style: AppTextStyles.bodyLarge.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color:
-                                  Theme.of(context).textTheme.bodyMedium?.color,
-                            ),
-                          ),
-                          subtitle: Text(
-                            'إدارة موقع المنزل والعمل',
-                            style: AppTextStyles.bodyMedium.copyWith(
-                              color:
-                                  Theme.of(context).textTheme.bodySmall?.color,
-                            ),
-                          ),
-                          trailing: Icon(
-                            Icons.arrow_forward_ios,
-                            size: 16,
-                            color: Theme.of(context).textTheme.bodySmall?.color,
-                          ),
+                        AccountSettingsActionTile(
+                          action: AccountSettingsAction.savedLocations,
                           onTap: () {
                             Navigator.pop(context);
                             Navigator.push(
-                              context,
+                              this.context,
                               MaterialPageRoute(
-                                builder: (context) =>
-                                    const EditHomeAddressesPage(),
+                                builder: (context) => const EditHomeAddressesPage(),
                               ),
                             );
                           },
@@ -774,25 +752,8 @@ class _AccountPageState extends State<AccountPage> {
                                   return const SizedBox.shrink();
                                 }
 
-                                return ListTile(
-                                  leading: const Icon(
-                                    Icons.admin_panel_settings_outlined,
-                                    color: Colors.deepOrange,
-                                  ),
-                                  title: Text(
-                                    'لوحة الأدمن',
-                                    style: AppTextStyles.bodyLarge.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    'إحصائيات الأسبوع وإدارة الحسابات والمنشورات',
-                                    style: AppTextStyles.bodyMedium,
-                                  ),
-                                  trailing: const Icon(
-                                    Icons.arrow_forward_ios,
-                                    size: 16,
-                                  ),
+                                return AccountSettingsActionTile(
+                                  action: AccountSettingsAction.administration,
                                   onTap: () {
                                     Navigator.pop(context);
                                     Navigator.push(
@@ -839,60 +800,21 @@ class _AccountPageState extends State<AccountPage> {
                                         : null;
 
                                 if (pending) {
-                                  return ListTile(
-                                    leading: const Icon(
-                                      Icons.restore_from_trash_outlined,
-                                      color: Colors.orange,
-                                    ),
-                                    title: Text(
-                                      'إلغاء حذف الحساب',
-                                      style: AppTextStyles.bodyLarge.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.orange,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      deleteAfterText == null
-                                          ? 'تم تسجيل طلب الحذف. يمكنك الإلغاء قبل التنفيذ.'
-                                          : 'الحذف النهائي سيكون في: $deleteAfterText',
-                                      style: AppTextStyles.bodyMedium,
-                                    ),
-                                    trailing: const Icon(
-                                      Icons.arrow_forward_ios,
-                                      size: 16,
-                                    ),
+                                  return AccountSettingsActionTile(
+                                    action: AccountSettingsAction.cancelDeletion,
+                                    deleteAfterText: deleteAfterText,
                                     onTap: () {
                                       Navigator.pop(context);
-                                      _confirmCancelScheduledAccountDeletion(
-                                        context,
-                                      );
+                                      _confirmCancelScheduledAccountDeletion(this.context);
                                     },
                                   );
                                 }
 
-                                return ListTile(
-                                  leading: const Icon(
-                                    Icons.delete_forever_outlined,
-                                    color: Colors.red,
-                                  ),
-                                  title: Text(
-                                    'حذف الحساب',
-                                    style: AppTextStyles.bodyLarge.copyWith(
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.red,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    'سيتم حذف الحساب نهائياً بعد شهر مع حذف المنتجات والخدمات',
-                                    style: AppTextStyles.bodyMedium,
-                                  ),
-                                  trailing: const Icon(
-                                    Icons.arrow_forward_ios,
-                                    size: 16,
-                                  ),
+                                return AccountSettingsActionTile(
+                                  action: AccountSettingsAction.deleteAccount,
                                   onTap: () {
                                     Navigator.pop(context);
-                                    _confirmScheduleAccountDeletion(context);
+                                    _confirmScheduleAccountDeletion(this.context);
                                   },
                                 );
                               },
@@ -909,7 +831,7 @@ class _AccountPageState extends State<AccountPage> {
                             child: OutlinedButton(
                               onPressed: () {
                                 Navigator.pop(context);
-                                _showLogoutDialog(context, l10n);
+                                _showLogoutDialog(this.context, l10n);
                               },
                               style: OutlinedButton.styleFrom(
                                 side: const BorderSide(color: AppColors.error),
@@ -964,8 +886,8 @@ class _AccountPageState extends State<AccountPage> {
 
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Successfully logged out'),
+                    SnackBar(
+                      content: Text(_tr('تم تسجيل الخروج بنجاح', 'Successfully logged out')),
                       backgroundColor: AppColors.success,
                     ),
                   );
@@ -974,7 +896,7 @@ class _AccountPageState extends State<AccountPage> {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Logout failed: $e'),
+                      content: Text(_tr('تعذر تسجيل الخروج: $e', 'Logout failed: $e')),
                       backgroundColor: AppColors.error,
                     ),
                   );
@@ -995,20 +917,21 @@ class _AccountPageState extends State<AccountPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('تأكيد طلب حذف الحساب'),
-        content: const Text(
+        title: Text(_tr('تأكيد طلب حذف الحساب', 'Confirm account deletion request')),
+        content: Text(_tr(
           'هل تريد جدولة حذف الحساب؟\n\nسيتم حذف الحساب نهائياً بعد 30 يوماً، مع حذف كل المنتجات والخدمات والبيانات المرتبطة.',
-        ),
+          'Schedule account deletion?\n\nYour account, all products, services and associated data will be permanently deleted after 30 days.',
+        )),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
+            child: Text(_tr('إلغاء', 'Cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'تأكيد',
-              style: TextStyle(color: Colors.red),
+            child: Text(
+              _tr('تأكيد', 'Confirm'),
+              style: const TextStyle(color: Colors.red),
             ),
           ),
         ],
@@ -1036,8 +959,10 @@ class _AccountPageState extends State<AccountPage> {
         SnackBar(
           content: Text(
             deleteAfter == null
-                ? 'تم تسجيل طلب حذف الحساب. سيتم الحذف الكامل بعد 30 يوماً.'
-                : 'تم تسجيل طلب حذف الحساب. موعد الحذف: $deleteAfter',
+                ? _tr('تم تسجيل طلب حذف الحساب. سيتم الحذف الكامل بعد 30 يوماً.',
+                    'Deletion requested. Your account will be permanently deleted after 30 days.')
+                : _tr('تم تسجيل طلب حذف الحساب. موعد الحذف: $deleteAfter',
+                    'Deletion requested. Scheduled deletion: $deleteAfter'),
           ),
           backgroundColor: AppColors.success,
         ),
@@ -1048,7 +973,7 @@ class _AccountPageState extends State<AccountPage> {
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('تعذر تسجيل طلب حذف الحساب: $e'),
+          content: Text(_tr('تعذر تسجيل طلب حذف الحساب: $e', 'Could not request account deletion: $e')),
           backgroundColor: AppColors.error,
         ),
       );
@@ -1060,20 +985,21 @@ class _AccountPageState extends State<AccountPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('إلغاء طلب حذف الحساب'),
-        content: const Text(
+        title: Text(_tr('إلغاء طلب حذف الحساب', 'Cancel account deletion request')),
+        content: Text(_tr(
           'هل تريد إلغاء طلب حذف الحساب؟\n\nسيبقى الحساب والمنتجات والخدمات بدون حذف.',
-        ),
+          'Cancel the deletion request?\n\nYour account, products and services will not be deleted.',
+        )),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('رجوع'),
+            child: Text(_tr('رجوع', 'Back')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'إلغاء الحذف',
-              style: TextStyle(color: Colors.orange),
+            child: Text(
+              _tr('إلغاء الحذف', 'Cancel deletion'),
+              style: const TextStyle(color: Colors.orange),
             ),
           ),
         ],
@@ -1094,8 +1020,8 @@ class _AccountPageState extends State<AccountPage> {
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('تم إلغاء طلب حذف الحساب بنجاح'),
+        SnackBar(
+          content: Text(_tr('تم إلغاء طلب حذف الحساب بنجاح', 'Account deletion request cancelled successfully')),
           backgroundColor: AppColors.success,
         ),
       );
@@ -1105,7 +1031,7 @@ class _AccountPageState extends State<AccountPage> {
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('تعذر إلغاء طلب حذف الحساب: $e'),
+          content: Text(_tr('تعذر إلغاء طلب حذف الحساب: $e', 'Could not cancel account deletion: $e')),
           backgroundColor: AppColors.error,
         ),
       );
