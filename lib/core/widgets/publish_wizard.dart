@@ -215,17 +215,20 @@ class PublishSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(16), border: Border.all(color: theme.colorScheme.outlineVariant)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
-        if (subtitle != null && subtitle!.isNotEmpty) ...[
-          const SizedBox(height: 3),
-          Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-        ],
-        const SizedBox(height: 10), child,
-      ]),
+    return Material(color: theme.colorScheme.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: theme.colorScheme.outlineVariant)),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+          if (subtitle != null && subtitle!.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          ],
+          const SizedBox(height: 10), child,
+        ]),
+      ),
     );
   }
 }
@@ -239,20 +242,37 @@ class PublishReviewSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(16), border: Border.all(color: theme.colorScheme.outlineVariant)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(child: Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900))),
-          TextButton.icon(onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 17),
-            label: Text(arabic ? 'تعديل' : 'Edit')),
+    return Material(color: theme.colorScheme.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: theme.colorScheme.outlineVariant)),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(padding: const EdgeInsets.all(13),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900))),
+            TextButton.icon(onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 17),
+              label: Text(arabic ? 'تعديل' : 'Edit')),
+          ]),
+          Divider(height: 12, color: theme.colorScheme.outlineVariant),
+          child,
         ]),
-        Divider(height: 12, color: theme.colorScheme.outlineVariant),
-        child,
-      ]),
+      ),
     );
   }
+}
+
+/// Leave the sticky navigation usable when showing photo limits or other
+/// validation messages. A fixed snackbar across the Scaffold body obscures
+/// both bottom controls on small phones.
+void showPublishNotice(BuildContext context, String message, {bool error = false}) {
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.hideCurrentSnackBar();
+  messenger.showSnackBar(SnackBar(
+    behavior: SnackBarBehavior.floating,
+    margin: const EdgeInsets.fromLTRB(12, 0, 12, 78),
+    content: Text(message),
+    backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+  ));
 }
 
 class PublishReviewRow extends StatelessWidget {

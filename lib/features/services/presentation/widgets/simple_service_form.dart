@@ -103,7 +103,7 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
 
   void _notice(String ar, String en) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_tr(ar, en))));
+    showPublishNotice(context, _tr(ar, en));
   }
 
   Future<void> _pickImages({required bool camera}) async {

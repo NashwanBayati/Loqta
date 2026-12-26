@@ -181,8 +181,7 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
 
   void _notify(String message, {bool error = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(message), backgroundColor: error ? Colors.red : null));
+    showPublishNotice(context, message, error: error);
   }
 
   bool _authorized(EnhancedAuthService auth) => !auth.isGuest &&
