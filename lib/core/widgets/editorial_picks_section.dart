@@ -163,7 +163,7 @@ class _EditorialPicksSectionState extends State<EditorialPicksSection> {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: items.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
                 itemBuilder: (context, index) => SizedBox(
                   width: width,
                   child: KeyedSubtree(
