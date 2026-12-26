@@ -806,6 +806,15 @@ class _AccountPageState extends State<AccountPage>
                                           .first
                                     : null;
 
+                                if (data['accountDeletionProcessing'] == true) {
+                                  return const ListTile(
+                                    leading: Icon(Icons.hourglass_top),
+                                    title: Text('طلب حذف الحساب قيد التنفيذ'),
+                                    subtitle: Text(
+                                      'لا يمكن إلغاء الطلب بعد بدء التنفيذ.',
+                                    ),
+                                  );
+                                }
                                 if (pending) {
                                   return ListTile(
                                     leading: const Icon(
@@ -822,7 +831,7 @@ class _AccountPageState extends State<AccountPage>
                                     subtitle: Text(
                                       deleteAfterText == null
                                           ? 'تم تسجيل طلب الحذف. يمكنك الإلغاء قبل التنفيذ.'
-                                          : 'الحذف النهائي سيكون في: $deleteAfterText',
+                                          : 'الموعد الذي يصبح بعده الحذف قابلاً للتنفيذ: $deleteAfterText',
                                       style: AppTextStyles.bodyMedium,
                                     ),
                                     trailing: const Icon(

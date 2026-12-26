@@ -77,8 +77,8 @@ class _FAQPageState extends State<FAQPage> {
         'Is live support or reporting available?',
       ),
       answer: tr(
-        'لا نعرض أرقام اتصال أو بريد دعم غير موثّق. إذا لم يكن زر الإبلاغ متاحاً في الإصدار الحالي، توقف عن التواصل مع الإعلان المشبوه ولا تحول أموالاً.',
-        'We do not display unverified contact details. If reporting is unavailable in this version, stop communicating with suspicious listings and do not send money.',
+        'يمكنك الإبلاغ عن الإعلان أو الحساب أو المحادثة من قائمة الخيارات، والحظر لإيقاف التواصل. يرسل البلاغ للمراجعة ولا يضمن إزالة فورية. لا نعرض أرقام دعم غير موثّقة.',
+        'Report a listing, account, or conversation from its options; use block to stop contact. Reports are submitted for review, not guaranteed immediate removal. We do not display unverified support details.',
       ),
     ),
   ];

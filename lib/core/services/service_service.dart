@@ -6,6 +6,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 
 import 'discover_ranking_service.dart';
 import 'image_compression_service.dart';
+import 'secure_interactions.dart';
 
 class ServiceService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -14,71 +15,89 @@ class ServiceService {
       _firestore.collection('services');
 
   Stream<List<Service>> streamServices() {
-    return _servicesRef.orderBy('postedAt', descending: true).snapshots().map((
-      snapshot,
-    ) {
-      return snapshot.docs.map((doc) {
-        final data = doc.data();
-        final rawPostedAt = data['postedAt'];
+    return _servicesRef
+        .where('interactionVersion', isEqualTo: 2)
+        .orderBy('postedAt', descending: true)
+        .limit(30)
+        .snapshots()
+        .asyncMap((snapshot) async {
+          final uid = SecureInteractions.memberUid;
+          final states = await SecureInteractions.states(
+            'services',
+            snapshot.docs.map((d) => d.id).toList(),
+          );
+          if (uid != SecureInteractions.memberUid)
+            throw StateError('Authentication changed');
+          return snapshot.docs.map((doc) {
+            final data = SecureInteractions.hydrate(
+              doc.data(),
+              states[doc.id] ?? const ListingInteractionState(),
+              uid,
+            );
+            final rawPostedAt = data['postedAt'];
 
-        DateTime postedAt = DateTime.now();
-        if (rawPostedAt is Timestamp) {
-          postedAt = rawPostedAt.toDate();
-        } else if (rawPostedAt is String) {
-          postedAt = DateTime.tryParse(rawPostedAt) ?? DateTime.now();
-        }
+            DateTime postedAt = DateTime.now();
+            if (rawPostedAt is Timestamp) {
+              postedAt = rawPostedAt.toDate();
+            } else if (rawPostedAt is String) {
+              postedAt = DateTime.tryParse(rawPostedAt) ?? DateTime.now();
+            }
 
-        final rawBoostUntil = data['boostUntil'];
-        DateTime? boostUntil;
-        if (rawBoostUntil is Timestamp) {
-          boostUntil = rawBoostUntil.toDate();
-        } else if (rawBoostUntil is String) {
-          boostUntil = DateTime.tryParse(rawBoostUntil);
-        }
+            final rawBoostUntil = data['boostUntil'];
+            DateTime? boostUntil;
+            if (rawBoostUntil is Timestamp) {
+              boostUntil = rawBoostUntil.toDate();
+            } else if (rawBoostUntil is String) {
+              boostUntil = DateTime.tryParse(rawBoostUntil);
+            }
 
-        return Service(
-          id: (data['id'] as String?) ?? doc.id,
-          categoryId: data['categoryId'] as String?,
-          ownerId: (data['ownerId'] as String?) ?? '',
-          images: (data['images'] as List<dynamic>?)?.cast<String>() ?? [],
-          title: (data['title'] as String?) ?? '',
-          description: (data['description'] as String?) ?? '',
-          name: (data['name'] as String?) ?? '',
-          city: (data['city'] as String?) ?? '',
-          age: (data['age'] as num?)?.toInt() ?? 0,
-          experienceYears: (data['experienceYears'] as num?)?.toInt() ?? 0,
-          contact: (data['contact'] as String?) ?? '',
-          hasTeam: (data['hasTeam'] as bool?) ?? false,
-          hasCar: (data['hasCar'] as bool?) ?? false,
-          salary: (data['salary'] as String?) ?? '',
-          locationSource: (data['locationSource'] as String?),
-          locationLat: (data['locationLat'] as num?)?.toDouble(),
-          locationLng: (data['locationLng'] as num?)?.toDouble(),
-          discoverThumbUrl: (data['discoverThumbUrl'] as String?),
-          postedAt: postedAt,
-          isFavorite: (data['isFavorite'] as bool?) ?? false,
-          isLiked: (data['isLiked'] as bool?) ?? false,
-          savedBy:
-              (data['savedBy'] as List<dynamic>?)?.cast<String>() ??
-              (data['likedBy'] as List<dynamic>?)?.cast<String>() ??
-              const [],
-          likedBy:
-              (data['likedBy'] as List<dynamic>?)?.cast<String>() ?? const [],
-          likeCount:
-              (data['likeCount'] as num?)?.toInt() ??
-              ((data['likedBy'] as List<dynamic>?)?.length ?? 0),
-          viewCount: (data['viewCount'] as num?)?.toInt() ?? 0,
-          relevanceScore: (data['relevanceScore'] as num?)?.toDouble() ?? 50,
-          freshnessScore: (data['freshnessScore'] as num?)?.toDouble() ?? 100,
-          qualityScore: (data['qualityScore'] as num?)?.toDouble() ?? 0,
-          engagementScore: (data['engagementScore'] as num?)?.toDouble() ?? 0,
-          ratingScore: (data['ratingScore'] as num?)?.toDouble() ?? 0,
-          discoverScore: (data['discoverScore'] as num?)?.toDouble() ?? 0,
-          isBoosted: (data['isBoosted'] as bool?) ?? false,
-          boostUntil: boostUntil,
-        );
-      }).toList();
-    });
+            return Service(
+              id: (data['id'] as String?) ?? doc.id,
+              categoryId: data['categoryId'] as String?,
+              ownerId: (data['ownerId'] as String?) ?? '',
+              images: (data['images'] as List<dynamic>?)?.cast<String>() ?? [],
+              title: (data['title'] as String?) ?? '',
+              description: (data['description'] as String?) ?? '',
+              name: (data['name'] as String?) ?? '',
+              city: (data['city'] as String?) ?? '',
+              age: (data['age'] as num?)?.toInt() ?? 0,
+              experienceYears: (data['experienceYears'] as num?)?.toInt() ?? 0,
+              contact: (data['contact'] as String?) ?? '',
+              hasTeam: (data['hasTeam'] as bool?) ?? false,
+              hasCar: (data['hasCar'] as bool?) ?? false,
+              salary: (data['salary'] as String?) ?? '',
+              locationSource: (data['locationSource'] as String?),
+              locationLat: (data['locationLat'] as num?)?.toDouble(),
+              locationLng: (data['locationLng'] as num?)?.toDouble(),
+              discoverThumbUrl: (data['discoverThumbUrl'] as String?),
+              postedAt: postedAt,
+              isFavorite: (data['isFavorite'] as bool?) ?? false,
+              isLiked: (data['isLiked'] as bool?) ?? false,
+              savedBy:
+                  (data['savedBy'] as List<dynamic>?)?.cast<String>() ??
+                  (data['likedBy'] as List<dynamic>?)?.cast<String>() ??
+                  const [],
+              likedBy:
+                  (data['likedBy'] as List<dynamic>?)?.cast<String>() ??
+                  const [],
+              likeCount:
+                  (data['likeCount'] as num?)?.toInt() ??
+                  ((data['likedBy'] as List<dynamic>?)?.length ?? 0),
+              viewCount: (data['viewCount'] as num?)?.toInt() ?? 0,
+              relevanceScore:
+                  (data['relevanceScore'] as num?)?.toDouble() ?? 50,
+              freshnessScore:
+                  (data['freshnessScore'] as num?)?.toDouble() ?? 100,
+              qualityScore: (data['qualityScore'] as num?)?.toDouble() ?? 0,
+              engagementScore:
+                  (data['engagementScore'] as num?)?.toDouble() ?? 0,
+              ratingScore: (data['ratingScore'] as num?)?.toDouble() ?? 0,
+              discoverScore: (data['discoverScore'] as num?)?.toDouble() ?? 0,
+              isBoosted: (data['isBoosted'] as bool?) ?? false,
+              boostUntil: boostUntil,
+            );
+          }).toList();
+        });
   }
 
   String newListingDraftId() => _servicesRef.doc().id;
@@ -181,8 +200,8 @@ class ServiceService {
       'locationLat': null,
       'locationLng': null,
       'discoverThumbUrl': discoverThumbUrl,
-      'savedBy': const <String>[],
-      'likedBy': const <String>[],
+      'interactionVersion': 2,
+      'saveCount': 0,
       'likeCount': 0,
       'viewCount': 0,
       'relevanceScore': relevanceScore,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:provider/provider.dart';
 
 import '../services/enhanced_auth_service.dart';
@@ -10,6 +11,7 @@ import '../../features/chat/presentation/pages/chat_detail_page.dart';
 import '../../features/chat/services/chat_service.dart';
 
 import 'listing_detail_presentation.dart';
+import 'moderation_dialog.dart';
 export 'listing_detail_presentation.dart';
 
 typedef OwnerListingEdit = Future<void> Function(
@@ -37,6 +39,99 @@ class MarketplaceListingPage extends StatefulWidget {
 class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> listing;
   bool busy = false;
+  String? _memberKey;
+  Future<({ListingInteractionState interaction, bool blocked})>? _memberFuture;
+  bool _sameMember(String uid) =>
+      mounted &&
+      SecureInteractions.memberUid == uid &&
+      context.read<EnhancedAuthService>().user?.uid == uid &&
+      !context.read<EnhancedAuthService>().isGuest;
+  Future<({ListingInteractionState interaction, bool blocked})> _loadMember(
+    String uid,
+    String sellerId,
+  ) async {
+    final state = await SecureInteractions.savedState(
+      widget.collection,
+      widget.id,
+    );
+    final blocked = sellerId == uid
+        ? false
+        : await SecureInteractions.isBlocked(sellerId);
+    if (!_sameMember(uid)) throw StateError('Authentication changed');
+    return (interaction: state, blocked: blocked);
+  }
+
+  Future<({ListingInteractionState interaction, bool blocked})>? _memberState(
+    String? uid,
+    String sellerId,
+  ) {
+    final key = uid == null || sellerId.isEmpty
+        ? null
+        : '$uid:${widget.collection}:${widget.id}:$sellerId';
+    if (_memberKey != key) {
+      _memberKey = key;
+      _memberFuture = key == null ? null : _loadMember(uid!, sellerId);
+    }
+    return _memberFuture;
+  }
+
+  void _refreshMember(String uid, String sellerId) {
+    if (_sameMember(uid)) {
+      setState(() => _memberFuture = _loadMember(uid, sellerId));
+    }
+  }
+
+  Future<void> _toggle(
+    String uid,
+    String sellerId,
+    String action,
+    bool active,
+  ) async {
+    if (!_sameMember(uid)) return;
+    final result = await SecureInteractions.listing(
+      widget.collection,
+      widget.id,
+      action,
+      active: active,
+    );
+    if (!_sameMember(uid)) return;
+    if (result['ok'] != true) throw StateError('Operation failed');
+    _refreshMember(uid, sellerId);
+  }
+
+  Future<void> _report(String uid) async {
+    final draft = await showModerationReportDialog(context);
+    if (draft == null || !_sameMember(uid)) return;
+    final result = await SecureInteractions.reportListing(
+      widget.collection,
+      widget.id,
+      draft.reason,
+      note: draft.note,
+    );
+    if (!_sameMember(uid)) return;
+    if (result['ok'] != true || listingText(result['reportId']).isEmpty)
+      throw StateError('Report not confirmed');
+    result['duplicate'] == true
+        ? notice(
+            'سبق إرسال بلاغ عن هذا الإعلان',
+            'A report for this listing was already submitted',
+          )
+        : notice('تم إرسال البلاغ للمراجعة', 'Report submitted for review');
+  }
+
+  Future<void> _block(String uid, String sellerId, bool active) async {
+    if (!await confirmMarketplaceBlock(context, active: active) ||
+        !_sameMember(uid))
+      return;
+    await SecureInteractions.blockUser(sellerId, active);
+    if (!_sameMember(uid)) return;
+    _refreshMember(uid, sellerId);
+    notice(
+      active ? 'تم حظر المستخدم' : 'تم إلغاء الحظر',
+      active ? 'User blocked' : 'User unblocked',
+    );
+  }
+
   String? _sellerId;
   Stream<DocumentSnapshot<Map<String, dynamic>>>? _sellerStream;
   Stream<DocumentSnapshot<Map<String, dynamic>>>? sellerStream(String id) {
@@ -45,9 +140,9 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
       _sellerStream = id.isEmpty || id.contains('/')
           ? null
           : FirebaseFirestore.instance
-              .collection('public_profiles')
-              .doc(id)
-              .snapshots();
+                .collection('public_profiles')
+                .doc(id)
+                .snapshots();
     }
     return _sellerStream;
   }
@@ -73,6 +168,28 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
     setState(() => busy = true);
     try {
       await work();
+    } on FirebaseFunctionsException catch (error) {
+      if (error.code == 'resource-exhausted') {
+        notice(
+          'بلغت الحد اليومي للبلاغات أو التفاعلات',
+          'Daily report or interaction limit reached',
+        );
+      } else if (error.code == 'permission-denied') {
+        notice(
+          'التفاعل أو التواصل غير متاح',
+          'Interaction or contact unavailable',
+        );
+      } else if (error.code == 'failed-precondition') {
+        notice(
+          'هذه العملية غير متاحة حالياً',
+          'This operation is currently unavailable',
+        );
+      } else {
+        notice(
+          'تعذر تنفيذ العملية. حاول مرة أخرى.',
+          'Could not complete the action. Try again.',
+        );
+      }
     } catch (_) {
       notice(
         'تعذر تنفيذ العملية. حاول مرة أخرى.',
@@ -98,6 +215,12 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
       return;
     }
     final uid = user.uid;
+    if (!_sameMember(uid) ||
+        await SecureInteractions.isBlocked(sellerId) ||
+        !_sameMember(uid)) {
+      notice('التواصل غير متاح', 'Contact unavailable');
+      return;
+    }
     final name = listingText(user.displayName).isEmpty
         ? listingTr(context, 'مستخدم', 'User')
         : listingText(user.displayName);
@@ -137,6 +260,7 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
   }
 
   Future<void> remove(Map<String, dynamic> raw) async {
+    final ownerUid = SecureInteractions.memberUid;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -160,7 +284,10 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
         ],
       ),
     );
-    if (confirmed == true && mounted) {
+    if (confirmed == true &&
+        ownerUid != null &&
+        _sameMember(ownerUid) &&
+        ownerUid == raw[service ? 'ownerId' : 'sellerId']) {
       final db = FirebaseFirestore.instance;
       final ref = db.collection(widget.collection).doc(widget.id);
       if (!service) {
@@ -186,7 +313,10 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
     final auth = context.watch<EnhancedAuthService>();
     final uid = auth.user?.uid;
     final member =
-        uid != null && !auth.isGuest && auth.user?.isAnonymous != true;
+        uid != null &&
+        uid == SecureInteractions.memberUid &&
+        !auth.isGuest &&
+        auth.user?.isAnonymous != true;
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: listing,
       builder: (context, snapshot) {
@@ -219,111 +349,141 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
         final data = ListingPresentation.fromData(context, raw, service);
         final sellerId = listingText(raw[service ? 'ownerId' : 'sellerId']);
         final owner = member && uid == sellerId;
-        final saved = member &&
-            raw['savedBy'] is List &&
-            (raw['savedBy'] as List).contains(uid);
-        final liked = member &&
-            raw['likedBy'] is List &&
-            (raw['likedBy'] as List).contains(uid);
-        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: sellerStream(sellerId),
-          builder: (context, profile) {
-            final sellerRaw = profile.hasError ? null : profile.data?.data();
-            final seller =
-                sellerRaw == null ? null : PublicSeller.fromData(sellerRaw);
-            final canChat =
-                member && !owner && seller != null && sellerId.isNotEmpty;
-            return Scaffold(
-              appBar: AppBar(
-                title: Text(
-                  listingTr(context, 'تفاصيل الإعلان', 'Listing details'),
-                ),
-                actions: [
-                  IconButton(
-                    tooltip: listingTr(context, 'المفضلة', 'Favorite'),
-                    onPressed: busy
-                        ? null
-                        : () => member
-                            ? run(() async {
-                                await SecureInteractions.listing(
-                                  widget.collection,
-                                  widget.id,
-                                  'save',
-                                  active: !saved,
-                                );
-                              })
-                            : notice('سجل الدخول أولاً', 'Sign in first'),
-                    icon: Icon(
-                      saved ? Icons.favorite : Icons.favorite_border,
-                      color: Theme.of(context).colorScheme.primary,
+        final future = _memberState(member ? uid : null, sellerId);
+        return FutureBuilder<
+          ({ListingInteractionState interaction, bool blocked})
+        >(
+          key: ValueKey(_memberKey),
+          future: future,
+          builder: (context, stateSnapshot) {
+            final ready =
+                member &&
+                future != null &&
+                stateSnapshot.connectionState == ConnectionState.done &&
+                !stateSnapshot.hasError &&
+                stateSnapshot.hasData;
+            final state = ready ? stateSnapshot.data : null;
+            final saved = state?.interaction.saved == true;
+            final liked = state?.interaction.liked == true;
+            final blocked = state?.blocked == true;
+            return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: sellerStream(sellerId),
+              builder: (context, profile) {
+                final sellerRaw = profile.hasError
+                    ? null
+                    : profile.data?.data();
+                final seller = sellerRaw == null
+                    ? null
+                    : PublicSeller.fromData(sellerRaw);
+                final canChat =
+                    ready &&
+                    !blocked &&
+                    !owner &&
+                    seller != null &&
+                    sellerId.isNotEmpty;
+                return Scaffold(
+                  appBar: AppBar(
+                    title: Text(
+                      listingTr(context, 'تفاصيل الإعلان', 'Listing details'),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: listingTr(context, 'إعجاب', 'Like'),
-                    onPressed: busy
-                        ? null
-                        : () => member
-                            ? run(() async {
-                                await SecureInteractions.listing(
-                                  widget.collection,
-                                  widget.id,
-                                  'like',
-                                  active: !liked,
-                                );
-                              })
-                            : notice('سجل الدخول أولاً', 'Sign in first'),
-                    icon: Icon(
-                      liked ? Icons.thumb_up : Icons.thumb_up_outlined,
-                    ),
-                  ),
-                ],
-              ),
-              bottomNavigationBar: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: owner && widget.ownerManagement
-                      ? Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: busy
-                                  ? null
-                                  : () => run(
-                                        () => widget.ownerEdit(context, raw),
-                                      ),
-                              icon: const Icon(Icons.edit),
-                              label: Text(listingTr(context, 'تعديل', 'Edit')),
-                            ),
-                            if (widget.ownerBoost != null)
-                              OutlinedButton.icon(
-                                onPressed: busy || !CoinService.mutationsEnabled
-                                    ? null
-                                    : () => run(
-                                          () =>
-                                              widget.ownerBoost!(context, raw),
-                                        ),
-                                icon: const Icon(Icons.rocket_launch_outlined),
-                                label: Text(
-                                  CoinService.mutationsEnabled
-                                      ? listingTr(context, 'ترويج', 'Boost')
-                                      : listingTr(
-                                          context,
-                                          'الترويج غير متاح',
-                                          'Boost unavailable',
-                                        ),
-                                ),
+                    actions: [
+                      IconButton(
+                        tooltip: listingTr(context, 'المفضلة', 'Favorite'),
+                        onPressed: busy || !ready || (blocked && !saved)
+                            ? null
+                            : () => run(
+                                () => _toggle(uid!, sellerId, 'save', !saved),
                               ),
-                            OutlinedButton.icon(
-                              onPressed:
-                                  busy ? null : () => run(() => remove(raw)),
-                              icon: const Icon(Icons.delete_outline),
-                              label: Text(listingTr(context, 'حذف', 'Delete')),
-                            ),
-                          ],
-                        )
-                      : owner
+                        icon: Icon(
+                          saved ? Icons.favorite : Icons.favorite_border,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: listingTr(context, 'إعجاب', 'Like'),
+                        onPressed:
+                            busy || !ready || owner || (blocked && !liked)
+                            ? null
+                            : () => run(
+                                () => _toggle(uid!, sellerId, 'like', !liked),
+                              ),
+                        icon: Icon(
+                          liked ? Icons.thumb_up : Icons.thumb_up_outlined,
+                        ),
+                      ),
+                      if (member && !owner)
+                        IconButton(
+                          tooltip: blocked
+                              ? listingTr(context, 'إلغاء الحظر', 'Unblock')
+                              : listingTr(
+                                  context,
+                                  'حظر المستخدم',
+                                  'Block user',
+                                ),
+                          onPressed: busy || !ready || seller == null
+                              ? null
+                              : () =>
+                                    run(() => _block(uid!, sellerId, !blocked)),
+                          icon: Icon(blocked ? Icons.lock_open : Icons.block),
+                        ),
+                    ],
+                  ),
+                  bottomNavigationBar: SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: owner && widget.ownerManagement
+                          ? Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () => run(
+                                          () => widget.ownerEdit(context, raw),
+                                        ),
+                                  icon: const Icon(Icons.edit),
+                                  label: Text(
+                                    listingTr(context, 'تعديل', 'Edit'),
+                                  ),
+                                ),
+                                if (widget.ownerBoost != null)
+                                  OutlinedButton.icon(
+                                    onPressed:
+                                        busy || !CoinService.mutationsEnabled
+                                        ? null
+                                        : () => run(
+                                            () => widget.ownerBoost!(
+                                              context,
+                                              raw,
+                                            ),
+                                          ),
+                                    icon: const Icon(
+                                      Icons.rocket_launch_outlined,
+                                    ),
+                                    label: Text(
+                                      CoinService.mutationsEnabled
+                                          ? listingTr(context, 'ترويج', 'Boost')
+                                          : listingTr(
+                                              context,
+                                              'الترويج غير متاح',
+                                              'Boost unavailable',
+                                            ),
+                                    ),
+                                  ),
+                                OutlinedButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () => run(() => remove(raw)),
+                                  icon: const Icon(Icons.delete_outline),
+                                  label: Text(
+                                    listingTr(context, 'حذف', 'Delete'),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : owner
                           ? const SizedBox.shrink()
                           : Column(
                               mainAxisSize: MainAxisSize.min,
@@ -335,11 +495,15 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
                                         onPressed: busy || !canChat
                                             ? null
                                             : () => run(
-                                                  () => chat(
-                                                      sellerId, seller!, data),
+                                                () => chat(
+                                                  sellerId,
+                                                  seller!,
+                                                  data,
                                                 ),
+                                              ),
                                         icon: const Icon(
-                                            Icons.chat_bubble_outline),
+                                          Icons.chat_bubble_outline,
+                                        ),
                                         label: Text(
                                           listingTr(
                                             context,
@@ -351,7 +515,13 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
                                     ),
                                     const SizedBox(width: 10),
                                     OutlinedButton.icon(
-                                      onPressed: null,
+                                      onPressed:
+                                          busy ||
+                                              !member ||
+                                              owner ||
+                                              seller == null
+                                          ? null
+                                          : () => run(() => _report(uid!)),
                                       icon: const Icon(Icons.flag_outlined),
                                       label: Text(
                                         listingTr(context, 'إبلاغ', 'Report'),
@@ -359,14 +529,37 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
                                     ),
                                   ],
                                 ),
-                                Text(
-                                  listingTr(
-                                    context,
-                                    'الإبلاغ والحظر غير متاحين حالياً.',
-                                    'Reporting and blocking are not available yet.',
+                                if (blocked)
+                                  Text(
+                                    listingTr(
+                                      context,
+                                      'حظرت هذا المستخدم. يمكنك إلغاء الحظر.',
+                                      'You blocked this user. You may unblock them.',
+                                    ),
                                   ),
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
+                                if (member && !ready) ...[
+                                  Text(
+                                    listingTr(
+                                      context,
+                                      'لم يتم التحقق من حالة التفاعل',
+                                      'Interaction status not verified',
+                                    ),
+                                  ),
+                                  if (stateSnapshot.hasError)
+                                    TextButton(
+                                      onPressed: busy
+                                          ? null
+                                          : () =>
+                                                _refreshMember(uid!, sellerId),
+                                      child: Text(
+                                        listingTr(
+                                          context,
+                                          'إعادة المحاولة',
+                                          'Retry',
+                                        ),
+                                      ),
+                                    ),
+                                ],
                                 if (!member)
                                   Text(
                                     listingTr(
@@ -377,25 +570,26 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
                                   ),
                               ],
                             ),
-                ),
-              ),
-              body: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: ListView(
-                    padding: const EdgeInsets.all(14),
-                    children: [
-                      ListingGallery(
-                        key: ValueKey(data.images.join('|')),
-                        images: data.images,
-                      ),
-                      const SizedBox(height: 14),
-                      ListingSummary(data: data),
-                      const SizedBox(height: 12),
-                      SellerIdentityCard(
-                        seller: seller,
-                        status:
-                            profile.connectionState == ConnectionState.waiting
+                    ),
+                  ),
+                  body: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 720),
+                      child: ListView(
+                        padding: const EdgeInsets.all(14),
+                        children: [
+                          ListingGallery(
+                            key: ValueKey(data.images.join('|')),
+                            images: data.images,
+                          ),
+                          const SizedBox(height: 14),
+                          ListingSummary(data: data),
+                          const SizedBox(height: 12),
+                          SellerIdentityCard(
+                            seller: seller,
+                            status:
+                                profile.connectionState ==
+                                    ConnectionState.waiting
                                 ? listingTr(
                                     context,
                                     'جارٍ تحميل البائع',
@@ -406,80 +600,84 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
                                     'بيانات البائع غير متاحة',
                                     'Seller data unavailable',
                                   ),
-                        onOpen: seller == null
-                            ? null
-                            : () => Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        SellerProfilePage(sellerId: sellerId),
+                            onOpen: seller == null
+                                ? null
+                                : () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          SellerProfilePage(sellerId: sellerId),
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            listingTr(
+                              context,
+                              service ? 'وصف الخدمة' : 'وصف المنتج',
+                              service
+                                  ? 'Service description'
+                                  : 'Product description',
+                            ),
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            data.description.isEmpty
+                                ? listingTr(
+                                    context,
+                                    'لا يوجد وصف',
+                                    'No description',
+                                  )
+                                : data.description,
+                          ),
+                          const SizedBox(height: 18),
+                          ListingPanel(
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.shield_outlined,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .secondary,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        listingTr(
+                                          context,
+                                          'اتفق بأمان',
+                                          'Agree safely',
+                                        ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium,
+                                      ),
+                                      Text(
+                                        listingTr(
+                                          context,
+                                          'لا تحول مبلغاً قبل المعاينة وتوثيق الاتفاق.',
+                                          'Do not transfer money before inspection and agreement.',
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        listingTr(
-                          context,
-                          service ? 'وصف الخدمة' : 'وصف المنتج',
-                          service
-                              ? 'Service description'
-                              : 'Product description',
-                        ),
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        data.description.isEmpty
-                            ? listingTr(
-                                context,
-                                'لا يوجد وصف',
-                                'No description',
-                              )
-                            : data.description,
-                      ),
-                      const SizedBox(height: 18),
-                      ListingPanel(
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.shield_outlined,
-                              color: Theme.of(context).colorScheme.secondary,
+                              ],
                             ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    listingTr(
-                                      context,
-                                      'اتفق بأمان',
-                                      'Agree safely',
-                                    ),
-                                    style:
-                                        Theme.of(context).textTheme.titleMedium,
-                                  ),
-                                  Text(
-                                    listingTr(
-                                      context,
-                                      'لا تحول مبلغاً قبل المعاينة وتوثيق الاتفاق.',
-                                      'Do not transfer money before inspection and agreement.',
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: 24),
+                        ],
                       ),
-                      const SizedBox(height: 24),
-                    ],
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             );
           },
         );

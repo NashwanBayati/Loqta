@@ -1,329 +1,59 @@
 import 'package:flutter/material.dart';
-import '../../../../core/services/secure_interactions.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
-
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/models/product.dart';
 import '../../../../core/models/service.dart';
-import '../../../../core/providers/firebase_provider.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
-import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/app_text_styles.dart';
-import '../../../../l10n/app_localizations.dart';
+import '../../../../core/services/secure_interactions.dart';
 import '../../../home/presentation/widgets/discover_post_card.dart';
 import '../../../product/presentation/pages/product_details_page.dart';
 import '../../../services/presentation/pages/service_details_page.dart';
 
-class SavedItemsPage extends StatefulWidget {
-  const SavedItemsPage({Key? key}) : super(key: key);
-
+class SavedItemsPage extends StatelessWidget {
+  const SavedItemsPage({super.key});
   @override
-  State<SavedItemsPage> createState() => _SavedItemsPageState();
+  Widget build(BuildContext context){
+    final auth=context.watch<EnhancedAuthService>();final uid=auth.user?.uid;
+    if(uid==null||auth.isGuest)return const Center(child:Text('سجّل الدخول لعرض محفوظاتك / Sign in to view saved items'));
+    return DefaultTabController(length:2,child:Column(children:[
+      const TabBar(tabs:[Tab(text:'المنتجات'),Tab(text:'الخدمات')]),
+      Expanded(child:TabBarView(children:[_SavedGrid(key:ValueKey('$uid-products'),collection:'products'),_SavedGrid(key:ValueKey('$uid-services'),collection:'services')]))
+    ]));
+  }
 }
-
-class _SavedItemsPageState extends State<SavedItemsPage>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-
-  bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
-  String _tr(String ar, String en) => _isArabic ? ar : en;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final firebaseProvider = context.read<FirebaseProvider>();
-    final userId = firebaseProvider.user?.uid;
-
-    if (userId == null) {
-      return Center(
-        child: Text(l10n.loginRequired),
-      );
-    }
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : AppColors.primary.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: TabBar(
-              controller: _tabController,
-              dividerColor: Colors.transparent,
-              indicatorSize: TabBarIndicatorSize.tab,
-              indicator: BoxDecoration(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0xFFD4AF37)
-                    : Theme.of(context).colorScheme.primary,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.14),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              labelColor: Theme.of(context).brightness == Brightness.dark
-                  ? Colors.black
-                  : Colors.white,
-              unselectedLabelColor:
-                  Theme.of(context).textTheme.bodyMedium?.color,
-              labelStyle: AppTextStyles.titleSmall.copyWith(
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-              ),
-              unselectedLabelStyle: AppTextStyles.titleSmall.copyWith(
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
-              ),
-              tabs: [
-                Tab(text: l10n.products),
-                Tab(text: l10n.services),
-              ],
-            ),
-          ),
-        ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: [
-              // Saved Products Tab
-              _buildSavedProductsTab(userId, l10n),
-              // Saved Services Tab
-              _buildSavedServicesTab(userId, l10n),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSavedProductsTab(String userId, AppLocalizations l10n) {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('products')
-          .where('savedBy', arrayContains: userId)
-          .snapshots(includeMetadataChanges: true),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
-        if (snapshot.hasError) {
-          return Center(
-            child: Text('Error: ${snapshot.error}'),
-          );
-        }
-
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.favorite_outline,
-                  size: 64,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  _tr('لا توجد منتجات محفوظة', 'No saved products'),
-                  style: AppTextStyles.bodyLarge.copyWith(
-                    color: Theme.of(context).textTheme.bodySmall?.color,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _tr('لم تقم بحفظ أي منتجات بعد',
-                      'You have not saved products yet'),
-                  style: AppTextStyles.bodySmall.copyWith(
-                    color: Theme.of(context).textTheme.bodySmall?.color,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                ElevatedButton.icon(
-                  onPressed: () => Navigator.pushNamed(context, '/home'),
-                  icon: const Icon(Icons.travel_explore),
-                  label: Text(_tr('اكتشف الآن', 'Discover now')),
-                ),
-              ],
-            ),
-          );
-        }
-
-        final products = snapshot.data!.docs.map((doc) {
-          final data = {...doc.data(), 'id': doc.id};
-          final product = Product.fromJson(data);
-          // Mark as favorite since it's in the liked list
-          product.isFavorite = true;
-          return product;
-        }).toList();
-
-        return GridView.builder(
-          padding: const EdgeInsets.all(12),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            childAspectRatio: 0.72,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-          ),
-          itemCount: products.length,
-          itemBuilder: (context, index) {
-            return DiscoverPostCard(
-              product: products[index],
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) =>
-                        ProductDetailsPage(product: products[index]),
-                  ),
-                );
-              },
-              onFavoriteTap: (isFavorite) async {
-                return _toggleProductSaved(products[index], isFavorite);
-              },
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Widget _buildSavedServicesTab(String userId, AppLocalizations l10n) {
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('services')
-          .where('savedBy', arrayContains: userId)
-          .snapshots(includeMetadataChanges: true),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-
-        if (snapshot.hasError) {
-          return Center(
-            child: Text('Error: ${snapshot.error}'),
-          );
-        }
-
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.favorite_outline,
-                  size: 64,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  _tr('لا توجد خدمات محفوظة', 'No saved services'),
-                  style: AppTextStyles.bodyLarge.copyWith(
-                    color: Theme.of(context).textTheme.bodySmall?.color,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _tr('لم تقم بحفظ أي خدمات بعد',
-                      'You have not saved services yet'),
-                  style: AppTextStyles.bodySmall.copyWith(
-                    color: Theme.of(context).textTheme.bodySmall?.color,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                ElevatedButton.icon(
-                  onPressed: () => Navigator.pushNamed(context, '/home'),
-                  icon: const Icon(Icons.travel_explore),
-                  label: Text(_tr('اكتشف الآن', 'Discover now')),
-                ),
-              ],
-            ),
-          );
-        }
-
-        final services = snapshot.data!.docs.map((doc) {
-          final data = {...doc.data(), 'id': doc.id};
-          final service = Service.fromJson(data);
-          // Mark as favorite since it's in the liked list
-          service.isFavorite = true;
-          return service;
-        }).toList();
-
-        return GridView.builder(
-          padding: const EdgeInsets.all(12),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            childAspectRatio: 0.72,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-          ),
-          itemCount: services.length,
-          itemBuilder: (context, index) {
-            return DiscoverPostCard(
-              service: services[index],
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) =>
-                        ServiceDetailsPage(service: services[index]),
-                  ),
-                );
-              },
-              onFavoriteTap: (isFavorite) async {
-                return _toggleServiceSaved(services[index], isFavorite);
-              },
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Future<bool> _toggleProductSaved(Product product, bool isFavorite) async {
-    final auth = context.read<EnhancedAuthService>();
-    final userId = auth.user?.uid;
-    if (userId == null) return false;
-
-    try {
-      await SecureInteractions.listing('products', product.id, 'save', active: !isFavorite);
-      return true;
-    } catch (e) {
-      print('Error toggling product saved: $e');
-      return false;
-    }
-  }
-
-  Future<bool> _toggleServiceSaved(Service service, bool isFavorite) async {
-    final auth = context.read<EnhancedAuthService>();
-    final userId = auth.user?.uid;
-    if (userId == null) return false;
-
-    try {
-      await SecureInteractions.listing('services', service.id, 'save', active: !isFavorite);
-      return true;
-    } catch (e) {
-      print('Error toggling service saved: $e');
-      return false;
-    }
-  }
+class _SavedGrid extends StatefulWidget {
+  const _SavedGrid({super.key,required this.collection});final String collection;
+  @override State<_SavedGrid> createState()=>_SavedGridState();
+}
+class _SavedGridState extends State<_SavedGrid>{
+ final _records=<Map<String,dynamic>>[];DocumentSnapshot<Map<String,dynamic>>? _cursor;bool _hasMore=true,_busy=false;String? _error;int _generation=0;
+ @override void initState(){super.initState();WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_load(reset:true);});}
+ Future<void> _load({bool reset=false}) async {
+  if(_busy||(!reset&&!_hasMore))return;final generation=++_generation;
+  setState((){_busy=true;_error=null;if(reset){_records.clear();_cursor=null;_hasMore=true;}});
+  try{final page=await SecureInteractions.savedListings(widget.collection,cursor:_cursor);if(!mounted||generation!=_generation)return;
+   setState((){_records.addAll(page.records);_cursor=page.nextCursor;_hasMore=page.hasMore;});
+  }catch(_){if(mounted&&generation==_generation)setState(()=>_error='تعذر تحميل العناصر المحفوظة / Unable to load saved items');}
+  finally{if(mounted&&generation==_generation)setState(()=>_busy=false);}
+ }
+ Future<bool> _save(String id,bool desired) async {
+  try{await SecureInteractions.listing(widget.collection,id,'save',active:desired);
+   if(mounted&&!desired)setState(()=>_records.removeWhere((row)=>row['id']==id));return true;
+  }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر حفظ التغيير / Could not save change')));return false;}
+ }
+ @override Widget build(BuildContext context){
+  final items=<Widget>[];
+  for(final row in _records){try{
+   final id=row['id'] as String;
+   if(widget.collection=='products'){final p=Product.fromJson(row);items.add(DiscoverPostCard(key:ValueKey(id),product:p,onFavoriteTap:(desired)=>_save(id,desired),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ProductDetailsPage(product:p)))));}
+   else{final s=Service.fromJson(row);items.add(DiscoverPostCard(key:ValueKey(id),service:s,onFavoriteTap:(desired)=>_save(id,desired),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>ServiceDetailsPage(service:s)))));}
+  }catch(_){/* malformed legacy record is not rendered */}}
+  return RefreshIndicator(onRefresh:()=>_load(reset:true),child:CustomScrollView(physics:const AlwaysScrollableScrollPhysics(),slivers:[
+   if(items.isEmpty&&!_busy&&!_hasMore&&_error==null)const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(32),child:Center(child:Text('لا توجد عناصر محفوظة / No saved listings')))),
+   SliverPadding(padding:const EdgeInsets.all(12),sliver:SliverGrid.count(crossAxisCount:MediaQuery.sizeOf(context).width>700?3:2,crossAxisSpacing:12,mainAxisSpacing:12,childAspectRatio:.72,children:items)),
+   if(_error!=null)SliverToBoxAdapter(child:TextButton(onPressed:()=>_load(),child:Text(_error!))),
+   if(_busy)const SliverToBoxAdapter(child:Padding(padding:EdgeInsets.all(16),child:Center(child:CircularProgressIndicator()))),
+   if(_hasMore&&!_busy)SliverToBoxAdapter(child:TextButton(onPressed:()=>_load(),child:const Text('المزيد / Load more'))),
+  ]));
+ }
 }

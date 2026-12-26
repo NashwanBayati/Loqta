@@ -1,4 +1,7 @@
+import 'package:nba_markt/core/theme/app_theme.dart';
+
 import 'fixture_capture.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nba_markt/core/widgets/listing_detail_presentation.dart';
@@ -34,44 +37,47 @@ void main() {
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(320, 640));
         addTearDown(() => tester.binding.setSurfaceSize(null));
+        await loadFixtureFonts(tester);
         await tester.pumpWidget(
-          captureRoot(MaterialApp(
-            theme: dark ? ThemeData.dark() : ThemeData.light(),
-            home: Scaffold(
-              body: Builder(
-                builder: (c) {
-                  final model = ListingPresentation.fromData(
-                      c,
-                      {
-                        'title': 'Synthetic service',
-                        'salary': '125 USD',
-                        'city': 'Baghdad',
-                        'contact': 'PRIVATE PHONE',
-                        'age': 24,
-                        'locationLat': 33.33,
-                        'locationLng': 44.41,
-                        'images': ['file:///private'],
-                        'description': 'Fixture',
-                      },
-                      true);
-                  return ListView(
-                    children: [
-                      ListingGallery(images: model.images),
-                      ListingSummary(data: model),
-                      const SellerIdentityCard(
-                        seller: null,
-                        onOpen: null,
-                        status: 'Seller data unavailable',
-                      ),
-                    ],
-                  );
-                },
+          captureRoot(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: dark ? AppTheme.darkTheme() : AppTheme.lightTheme(),
+              home: Scaffold(
+                body: Builder(
+                  builder: (c) {
+                    final model = ListingPresentation.fromData(c, {
+                      'title': 'Synthetic service',
+                      'salary': '125 USD',
+                      'city': 'Baghdad',
+                      'contact': 'PRIVATE PHONE',
+                      'age': 24,
+                      'locationLat': 33.33,
+                      'locationLng': 44.41,
+                      'images': ['file:///private'],
+                      'description': 'Fixture',
+                    }, true);
+                    return ListView(
+                      children: [
+                        ListingGallery(images: model.images),
+                        ListingSummary(data: model),
+                        const SellerIdentityCard(
+                          seller: null,
+                          onOpen: null,
+                          status: 'Seller data unavailable',
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
-          )),
+          ),
         );
         await captureFixture(
-            tester, dark ? 'listing-narrow-dark' : 'listing-narrow-light');
+          tester,
+          dark ? 'listing-narrow-dark' : 'listing-narrow-light',
+        );
         expect(find.text('125 USD'), findsOneWidget);
         expect(find.textContaining('PRIVATE PHONE'), findsNothing);
         expect(find.textContaining('33.33'), findsNothing);
@@ -89,15 +95,12 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (c) => ListingSummary(
-              data: ListingPresentation.fromData(
-                  c,
-                  {
-                    'name': 'Synthetic product',
-                    'price': 385000,
-                    'currency': 'IQD',
-                    'isInStock': false,
-                  },
-                  false),
+              data: ListingPresentation.fromData(c, {
+                'name': 'Synthetic product',
+                'price': 385000,
+                'currency': 'IQD',
+                'isInStock': false,
+              }, false),
             ),
           ),
         ),

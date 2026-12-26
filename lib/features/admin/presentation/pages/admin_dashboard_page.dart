@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import 'moderation_queue_page.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -16,7 +16,6 @@ class AdminDashboardPage extends StatefulWidget {
 
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final FirebaseFunctions _functions = FirebaseFunctions.instance;
   final TextEditingController _searchController = TextEditingController();
   bool _isBusy = false;
   static const int _usersPageSize = 15;
@@ -50,6 +49,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('لوحة تحكم المشرف'),
+          actions: [if(isAdmin) IconButton(tooltip:'البلاغات',icon:const Icon(Icons.flag_outlined),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ModerationQueuePage())))],
           bottom: const TabBar(
             tabs: [
               Tab(text: 'المستخدمون'),
@@ -810,7 +810,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: _firestore
           .collection('products')
-          .orderBy('createdAt', descending: true)
+          .orderBy('createdAt', descending: true).limit(50)
           .snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -867,7 +867,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: _firestore
           .collection('services')
-          .orderBy('postedAt', descending: true)
+          .orderBy('postedAt', descending: true).limit(50)
           .snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -975,38 +975,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Future<void> _confirmDeleteUser(String userId, String name) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('حذف المستخدم'),
-        content: Text(
-          'هل تريد حذف المستخدم "$name"؟\n\nسيتم أيضاً حذف كل منتجاته وخدماته.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('حذف'),
-          ),
-        ],
-      ),
-    );
-
-    if (ok != true) return;
-
-    await _runBusy(() async {
-      await _deleteUserCompletelyByAdmin(userId);
-      _showSnack('تم حذف المستخدم بالكامل');
-      await _loadUsers(reset: true);
-    });
-  }
-
-  Future<void> _deleteUserCompletelyByAdmin(String userId) async {
-    final callable = _functions.httpsCallable('adminDeleteUserCompletely');
-    await callable.call(<String, dynamic>{'userId': userId});
+    _showSnack('الحذف المباشر متوقف: يجب مراجعة طلب حذف الحساب وخطة حفظ البيانات', isError: true);
   }
 
   Future<void> _runBusy(Future<void> Function() action) async {
