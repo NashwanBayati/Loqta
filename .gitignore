@@ -49,3 +49,10 @@ app.*.map.json
 **/firebase-debug*.log
 **/firestore-debug.log
 **/storage-debug.log
+
+# Private Android release signing material
+/android/key.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
