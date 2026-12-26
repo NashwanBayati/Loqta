@@ -1,48 +1,19 @@
 rules_version = '2';
-
 service firebase.storage {
   match /b/{bucket}/o {
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isAdmin() {
-      return isSignedIn() &&
-        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.isAdmin == true;
-    }
-
-    // Product images are shown in public listings.
-    match /product_images/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn();
-    }
-
-    // Product images uploaded via ProductService (path: products/{sellerId}/...)
-    match /products/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn();
-    }
-
-    // Service images uploaded via ServiceService (path: services/{ownerId}/{serviceId}/...)
-    match /services/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn();
-    }
-
-    // Chat attachments stay private between signed-in users.
-    match /chat_images/{allPaths=**} {
-      allow read, write: if isSignedIn();
-    }
-
-    // Dedicated admin ad assets.
-    match /admin_ads/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    // Deny everything else by default.
-    match /{allPaths=**} {
-      allow read, write: if false;
-    }
+    function member() { return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    function own(uid) { return member() && request.auth.uid == uid; }
+    function admin() { return member() && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.isAdmin == true; }
+    function image() { return request.resource != null && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/(jpeg|png|webp)'); }
+    function chatMember(chatId) { return member() && request.auth.uid in firestore.get(/databases/(default)/documents/chats/$(chatId)).data.participant_ids; }
+    match /products/{uid}/{productId}/{filename} { allow read: if true; allow create,update: if own(uid) && image(); allow delete: if own(uid) || admin(); }
+    match /services/{uid}/{serviceId}/{filename} { allow read: if true; allow create,update: if own(uid) && image(); allow delete: if own(uid) || admin(); }
+    // Legacy product images remain visible. Legacy upload path is disabled.
+    match /product_images/{filename} { allow read: if true; allow write: if false; }
+    match /product_images/admin_ads/{filename} { allow read: if true; allow create,update: if admin() && image(); allow delete: if admin(); }
+    match /admin_ads/{filename} { allow read: if true; allow create,update: if admin() && image(); allow delete: if admin(); }
+    // New private attachments never use the old flat shared path.
+    match /chat_images/{chatId}/{uid}/{filename} { allow read: if chatMember(chatId); allow create: if own(uid) && chatMember(chatId) && image(); allow update,delete: if false; }
+    match /{allPaths=**} { allow read,write: if false; }
   }
 }

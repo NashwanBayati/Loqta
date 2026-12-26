@@ -95,13 +95,15 @@ class _ChatListPageState extends State<ChatListPage> {
                   color: Colors.red,
                   child: const Icon(Icons.delete_outline, color: Colors.white),
                 ),
-                confirmDismiss: (_) => _confirmDeleteChat(context),
-                onDismissed: (_) async {
-                  await _chatService.deleteChat(chat.id);
-                  if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('تم حذف المحادثة')),
-                  );
+                confirmDismiss: (_) async {
+                  if (await _confirmDeleteChat(context) != true) return false;
+                  try {
+                    await _chatService.hideChat(chat.id, userId);
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إخفاء المحادثة لديك فقط')));
+                  } catch (_) {
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر إخفاء المحادثة')));
+                  }
+                  return false; // stream removes only when the server has committed
                 },
                 child: ChatListItem(
                   chatId: chat.id,
@@ -149,8 +151,8 @@ class _ChatListPageState extends State<ChatListPage> {
     return showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('حذف المحادثة'),
-        content: const Text('هل تريد حذف المحادثة وجميع الرسائل؟'),
+        title: const Text('إخفاء المحادثة'),
+        content: const Text('هل تريد إخفاء هذه المحادثة من قائمتك فقط؟'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -159,7 +161,7 @@ class _ChatListPageState extends State<ChatListPage> {
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text(
-              'حذف',
+              'إخفاء',
               style: TextStyle(color: Colors.red),
             ),
           ),

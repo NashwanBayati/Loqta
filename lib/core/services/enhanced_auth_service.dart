@@ -103,10 +103,7 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
   }
 
   EnhancedAuthService() {
-    // Disable reCAPTCHA for native apps to avoid CONFIGURATION_NOT_FOUND errors
-    _auth.setSettings(
-      appVerificationDisabledForTesting: true,
-    );
+    // Use Firebase's production app verification; never disable it.
 
     _auth.authStateChanges().listen((User? user) {
       _firebaseUser = user;
@@ -197,15 +194,17 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
   Future<void> _saveUserToFirestore(AppUser user) async {
     try {
       print(
-          '[AUTH] _saveUserToFirestore: Setting _appUser to ${user.name} (${user.userId})');
+          '[AUTH] Saving profile');
       _appUser = user; // Set immediately so isAuthenticated works
       notifyListeners();
 
       // Try to save to Firestore but don't fail auth if network is down
-      await _firestore
-          .collection('users')
-          .doc(user.userId)
-          .set(user.toFirestore(), SetOptions(merge: true));
+      if (_firebaseUser?.isAnonymous == true || _firebaseUser?.uid != user.userId) return;
+      final ref = _firestore.collection('users').doc(user.userId);
+      final previous = await ref.get();
+      final profile = user.toFirestore()..remove('coins')..remove('isAdmin')..remove('referralCode')..remove('referredBy');
+      if (previous.exists) profile.remove('createdAt');
+      await ref.set(profile, SetOptions(merge: true));
       print('[AUTH] Successfully saved to Firestore');
     } catch (e) {
       debugPrint('Firestore save error: $e');
@@ -428,15 +427,9 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
         throw Exception('البريد الإلكتروني أو رقم الهاتف وكلمة المرور مطلوبة');
       }
 
-      String loginEmail = identifier.trim();
-
+      final loginEmail = identifier.trim();
       if (!_isEmail(loginEmail)) {
-        final String? resolvedEmail = await _resolveEmailFromPhone(loginEmail);
-        if (resolvedEmail == null) {
-          throw Exception(
-              'لا يوجد حساب مرتبط بهذا الرقم أو الحساب غير مربوط ببريد إلكتروني');
-        }
-        loginEmail = resolvedEmail;
+        throw Exception('استخدم البريد الإلكتروني لتسجيل الدخول. تسجيل الدخول برقم الهاتف يحتاج رمز تحقق منفصل.');
       }
 
       final UserCredential credential = await _auth.signInWithEmailAndPassword(
@@ -460,51 +453,6 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
 
   bool _isEmail(String value) {
     return value.contains('@');
-  }
-
-  String _normalizePhone(String raw) {
-    final cleaned = raw
-        .replaceAll(' ', '')
-        .replaceAll('-', '')
-        .replaceAll('(', '')
-        .replaceAll(')', '');
-
-    if (cleaned.startsWith('00')) {
-      return '+${cleaned.substring(2)}';
-    }
-
-    return cleaned;
-  }
-
-  Future<String?> _resolveEmailFromPhone(String phoneInput) async {
-    final normalized = _normalizePhone(phoneInput);
-    final candidates = <String>{normalized};
-
-    if (!normalized.startsWith('+')) {
-      candidates.add('+$normalized');
-    }
-
-    if (normalized.startsWith('0')) {
-      candidates.add('+964${normalized.substring(1)}');
-    }
-
-    for (final phone in candidates) {
-      final snapshot = await _firestore
-          .collection('users')
-          .where('phoneNumber', isEqualTo: phone)
-          .limit(1)
-          .get();
-
-      if (snapshot.docs.isNotEmpty) {
-        final data = snapshot.docs.first.data();
-        final email = (data['email'] as String?)?.trim();
-        if (email != null && email.isNotEmpty) {
-          return email;
-        }
-      }
-    }
-
-    return null;
   }
 
   /// 3. Google Sign-In
@@ -982,7 +930,7 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
       // Set user IMMEDIATELY - offline first
       _appUser = appUser;
       notifyListeners();
-      print('[AUTH] User created locally: ${appUser.name} (${appUser.userId})');
+      print('[AUTH] Local account created');
 
       // Try to save to Firestore but don't fail if network is down
       try {

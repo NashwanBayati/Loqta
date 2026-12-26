@@ -86,7 +86,7 @@ class _AdminAdBannerState extends State<AdminAdBanner> {
           ad.chatUserAvatar.isNotEmpty ? ad.chatUserAvatar : null;
 
       final targetDoc = await FirebaseFirestore.instance
-          .collection('users')
+          .collection('public_profiles')
           .doc(targetUserId)
           .get();
       if (targetDoc.exists) {

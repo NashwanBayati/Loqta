@@ -117,7 +117,8 @@ class ProductService extends ChangeNotifier {
       }
 
       final mergedAttributes =
-          Map<String, dynamic>.from(attributes ?? const {});
+          Map<String, dynamic>.from(attributes ?? const {})
+        ..remove('locationLat')..remove('locationLng')..remove('locationSource');
       if (discoverThumbUrl.isNotEmpty) {
         mergedAttributes['discoverThumbUrl'] = discoverThumbUrl;
       }
@@ -164,9 +165,9 @@ class ProductService extends ChangeNotifier {
         category: category,
         brand: brand ?? 'Unknown',
         city: city ?? 'Iraq',
-        locationSource: locationSource,
-        locationLat: locationLat,
-        locationLng: locationLng,
+        locationSource: null,
+        locationLat: null,
+        locationLng: null,
         sizes: sizes ?? [],
         colors: colors ?? [],
         rating: 0,
@@ -299,7 +300,7 @@ class ProductService extends ChangeNotifier {
       }
 
       final snapshot = await query.get();
-      final List<Future<void>> backfillUpdates = [];
+
 
       _products = snapshot.docs.map((doc) {
         final product = Product.fromJson(doc.data() as Map<String, dynamic>);
@@ -337,16 +338,6 @@ class ProductService extends ChangeNotifier {
             rating: ratingScore,
           );
 
-          backfillUpdates.add(
-            _firestore.collection('products').doc(product.id).update({
-              'freshnessScore': freshnessScore,
-              'qualityScore': qualityScore,
-              'engagementScore': engagementScore,
-              'ratingScore': ratingScore,
-              'discoverScore': discoverScore,
-            }),
-          );
-
           return product.copyWith(
             freshnessScore: freshnessScore,
             qualityScore: qualityScore,
@@ -360,10 +351,6 @@ class ProductService extends ChangeNotifier {
       }).toList();
 
       _products.sort((a, b) => b.discoverScore.compareTo(a.discoverScore));
-
-      if (backfillUpdates.isNotEmpty) {
-        await Future.wait(backfillUpdates);
-      }
 
       // Filter by search query if provided
       if (searchQuery != null && searchQuery.isNotEmpty) {
@@ -426,7 +413,6 @@ class ProductService extends ChangeNotifier {
   Future<bool> deleteProduct(String productId) async {
     _setLoading(true);
     try {
-      await ChatService().scheduleChatsDeletionForProduct(productId);
       await _firestore.collection('products').doc(productId).delete();
       print('[PRODUCT] Product deleted: $productId');
       await fetchProducts();

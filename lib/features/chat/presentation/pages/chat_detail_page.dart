@@ -120,23 +120,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
     }
   }
 
-  String _formatDeletionNotice(Timestamp? deleteAfter) {
-    if (deleteAfter == null) {
-      return 'تم حذف هذا المنشور وسيتم حذف المحادثة قريباً.';
-    }
-
-    final remaining = deleteAfter.toDate().difference(DateTime.now());
-    if (remaining.isNegative) {
-      return 'تمت جدولة حذف هذه المحادثة وسيتم حذفها قريباً.';
-    }
-
-    final days = remaining.inDays;
-    if (days <= 0) {
-      return 'تم حذف هذا المنشور وسيتم حذف المحادثة خلال اليوم.';
-    }
-
-    return 'تم حذف هذا المنشور. سيتم حذف المحادثة خلال $days ${days == 1 ? 'يوم' : 'أيام'}.';
-  }
+  String _formatDeletionNotice(Timestamp? deleteAfter) => 'تم حذف الإعلان. تبقى المحادثة منفصلة عن الإعلان.';
 
   Widget _buildDeletedListingBanner(Timestamp? deleteAfter) {
     return Container(
@@ -174,20 +158,18 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
           await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
       if (pickedFile != null) {
         // Bild in Firebase Storage hochladen
-        final fileName = DateTime.now().millisecondsSinceEpoch.toString() +
-            '_' +
-            pickedFile.name;
+        final fileName = FirebaseFirestore.instance.collection('chats').doc().id;
+        final mime = pickedFile.mimeType ?? 'image/jpeg';
+        if (!['image/jpeg','image/png','image/webp'].contains(mime)) throw StateError('Unsupported image type');
         final storageRef =
-            FirebaseStorage.instance.ref().child('chat_images/$fileName');
-        final uploadTask =
-            await storageRef.putData(await pickedFile.readAsBytes());
-        final downloadUrl = await storageRef.getDownloadURL();
+            FirebaseStorage.instance.ref().child('chat_images/${widget.chatId}/${widget.currentUserId}/$fileName');
+        await storageRef.putData(await pickedFile.readAsBytes(), SettableMetadata(contentType: mime));
         await _chatService.sendImageMessage(
           chatId: widget.chatId,
           senderId: widget.currentUserId,
           senderName: widget.currentUserName,
           senderAvatar: widget.currentUserAvatar,
-          imagePaths: [downloadUrl],
+          imagePaths: [storageRef.fullPath],
         );
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('تم إرسال الصورة!')),

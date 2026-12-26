@@ -1,121 +1,86 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
-      return request.auth != null;
+    function signedIn() { return request.auth != null; }
+    function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    function own(uid) { return member() && request.auth.uid == uid; }
+    function admin() { return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true; }
+    function profileFields() { return ['userId','name','email','phoneNumber','showPhoneNumber','hasWhatsApp','authProvider','profileImageUrl','createdAt','updatedAt','homeGovernorate1','homeArea1','homeAddress1Lat','homeAddress1Lng','homeGovernorate2','homeArea2','homeAddress2Lat','homeAddress2Lng','fcmToken']; }
+    function validProfile(uid) { return request.resource.data.get('userId', uid) == uid; }
+    function chatMember(data) { return member() && request.auth.uid in data.participant_ids; }
+    function exactParticipants(data) {
+      return data.participant_ids is list && data.participant_ids.size() == 2 &&
+        data.participant_id_1 is string && data.participant_id_2 is string &&
+        data.participant_id_1 != data.participant_id_2 &&
+        data.participant_ids.hasAll([data.participant_id_1,data.participant_id_2]);
     }
-
-    function isOwnUser(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function geoSafe(data) {
+      return data.get('locationLat',null) == null && data.get('locationLng',null) == null &&
+        data.get('attributes',{}).get('locationLat',null) == null &&
+        data.get('attributes',{}).get('locationLng',null) == null;
     }
-
-    function isAdmin() {
-      return isSignedIn() &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+    function serverListingFields() { return ['savedBy','likedBy','likeCount','viewCount','rating','reviewCount','isBoosted','boostUntil','relevanceScore','freshnessScore','qualityScore','engagementScore','ratingScore','discoverScore','hasNewLikesForSeller']; }
+    function initialMetrics(data) {
+      return data.get('savedBy',[]) == [] && data.get('likedBy',[]) == [] &&
+        data.get('likeCount',0) == 0 && data.get('viewCount',0) == 0 &&
+        data.get('rating',0) == 0 && data.get('reviewCount',0) == 0 &&
+        data.get('isBoosted',false) == false && data.get('boostUntil',null) == null;
     }
-
-    function isServiceOwner() {
-      return isSignedIn() && resource.data.ownerId == request.auth.uid;
-    }
-
-    function isChatParticipant(chatData) {
-      return isSignedIn() && (
-        (
-          chatData.participant_ids is list &&
-          request.auth.uid in chatData.participant_ids
-        ) ||
-        (
-          chatData.participant_id_1 is string &&
-          chatData.participant_id_1 == request.auth.uid
-        ) ||
-        (
-          chatData.participant_id_2 is string &&
-          chatData.participant_id_2 == request.auth.uid
-        )
-      );
-    }
-
-    match /users/{userId} {
-      // Any signed-in user can read profiles (needed for chat, product display, etc.)
-      allow read: if isSignedIn() || isAdmin();
-      allow create: if isOwnUser(userId) &&
-        (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false);
-      allow update: if isAdmin() ||
-        (isOwnUser(userId) && request.resource.data.isAdmin == resource.data.isAdmin);
-      allow delete: if isAdmin();
-
+    match /users/{uid} {
+      allow get: if own(uid) || admin();
+      allow list: if admin();
+      allow create: if own(uid) && validProfile(uid) && request.resource.data.keys().hasOnly(profileFields());
+      allow update: if admin() || (own(uid) && validProfile(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(profileFields()) && request.resource.data.get('createdAt',null) == resource.data.get('createdAt',null));
+      allow delete: if admin();
       match /notifications/{notificationId} {
-        allow read, write: if isOwnUser(userId);
+        allow read: if own(uid);
+        allow update: if own(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) && request.resource.data.isRead is bool;
+        allow create, delete: if false;
       }
+      match /followers/{follower} { allow get: if own(uid) || own(follower); allow list: if own(uid); allow write: if false; }
+      match /following/{seller} { allow read: if own(uid); allow write: if false; }
+      match /seller_ratings/{reviewer} { allow get: if own(uid) || own(reviewer); allow list: if own(uid); allow write: if false; }
+      match /hidden_chats/{chatId} { allow read,write: if own(uid); }
     }
-
-    match /coin_transactions/{txId} {
-      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if false;
-    }
-
-    function isExpiredProduct() {
-      return isSignedIn() &&
-        resource.data.expiresAt is timestamp &&
-        resource.data.expiresAt < request.time;
-    }
-
+    // Only the Admin SDK writes a sanitized public projection; never expose private user fields.
+    match /public_profiles/{uid} { allow read: if true; allow write: if false; }
+    match /coin_transactions/{txId} { allow read: if member() && resource.data.userId == request.auth.uid; allow write: if false; }
     match /products/{productId} {
       allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.sellerId == request.auth.uid;
-      allow update: if (isSignedIn() && resource.data.sellerId == request.auth.uid) || isAdmin();
-      allow delete: if (isSignedIn() && resource.data.sellerId == request.auth.uid) || isAdmin() || isExpiredProduct();
+      allow create: if member() && request.resource.data.sellerId == request.auth.uid && request.resource.data.id == productId && geoSafe(request.resource.data) && initialMetrics(request.resource.data);
+      allow update: if admin() || (member() && resource.data.sellerId == request.auth.uid && request.resource.data.sellerId == resource.data.sellerId && request.resource.data.get('id',productId) == resource.data.get('id',productId) && geoSafe(request.resource.data) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverListingFields()));
+      allow delete: if admin() || (member() && resource.data.sellerId == request.auth.uid);
     }
-
-    match /deleted_products/{productId} {
-      allow read: if isAdmin();
-      allow create: if isSignedIn();
-      allow update, delete: if isAdmin();
-    }
-
-    match /public_products/{productId} {
-      allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.ownerId is string;
-      allow update, delete: if isSignedIn() &&
-        resource.data.ownerId is string &&
-        request.resource.data.ownerId == resource.data.ownerId;
-    }
-
     match /services/{serviceId} {
       allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if isServiceOwner() || isAdmin();
+      allow create: if member() && request.resource.data.ownerId == request.auth.uid && request.resource.data.id == serviceId && geoSafe(request.resource.data) && request.resource.data.get('contact','') == '' && request.resource.data.get('age',0) == 0 && initialMetrics(request.resource.data);
+      allow update: if admin() || (member() && resource.data.ownerId == request.auth.uid && request.resource.data.ownerId == resource.data.ownerId && request.resource.data.get('id',serviceId) == resource.data.get('id',serviceId) && geoSafe(request.resource.data) && request.resource.data.get('contact','') == '' && request.resource.data.get('age',0) == 0 && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverListingFields()));
+      allow delete: if admin() || (member() && resource.data.ownerId == request.auth.uid);
     }
-
-    match /admin_ads/{adId} {
-      allow read: if true;
-      allow create, update, delete: if isAdmin();
+    match /deleted_products/{productId} {
+      allow read: if admin();
+      allow create: if admin() || (member() && request.resource.data.ownerId == request.auth.uid && exists(/databases/$(database)/documents/products/$(productId)) && get(/databases/$(database)/documents/products/$(productId)).data.sellerId == request.auth.uid);
+      allow update,delete: if admin();
     }
-
+    // Legacy read-only projections: retired client writes; audit/migrate before enforcement.
+    match /public_products/{productId} { allow read: if true; allow write: if admin(); }
+    match /admin_ads/{adId} { allow read: if true; allow write: if admin(); }
     match /chats/{chatId} {
-      allow list: if isSignedIn();
-      // resource may be null when doc doesn't exist yet (e.g. first getOrCreateChat call)
-      allow get: if isSignedIn() && (resource == null || isChatParticipant(resource.data));
-      allow create: if isSignedIn() && isChatParticipant(request.resource.data);
-      allow update, delete: if isChatParticipant(resource.data);
-
+      // A lookup for a missing deterministic chat is safe; existing docs require membership.
+      allow get: if member() && (!exists(/databases/$(database)/documents/chats/$(chatId)) || chatMember(resource.data));
+      allow list: if chatMember(resource.data);
+      allow create: if member() && exactParticipants(request.resource.data) && chatMember(request.resource.data) && request.resource.data.keys().hasOnly(['participant_id_1','participant_id_2','participant_ids','participant_name_1','participant_name_2','participant_avatar_1','participant_avatar_2','last_message','last_message_time','is_location_message','product_id','product_title','product_image_url','created_at','unread_count']);
+      allow update: if chatMember(resource.data) && exactParticipants(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last_message','last_message_time','is_location_message','unread_count','product_image_url','hidden_by']) &&
+        request.resource.data.get('hidden_by',[]).toSet().difference(resource.data.get('hidden_by',[]).toSet()).hasOnly([request.auth.uid]) &&
+        resource.data.get('hidden_by',[]).toSet().difference(request.resource.data.get('hidden_by',[]).toSet()).hasOnly([request.auth.uid]);
+      allow delete: if false;
       match /messages/{messageId} {
-        allow read: if isChatParticipant(
-          get(/databases/$(database)/documents/chats/$(chatId)).data
-        );
-        allow create: if isSignedIn() &&
-          request.resource.data.sender_id == request.auth.uid &&
-          isChatParticipant(
-            get(/databases/$(database)/documents/chats/$(chatId)).data
-          );
-        allow update, delete: if false;
+        function parent() { return get(/databases/$(database)/documents/chats/$(chatId)).data; }
+        allow read: if chatMember(parent());
+        allow create: if chatMember(parent()) && request.resource.data.sender_id == request.auth.uid && request.resource.data.chat_id == chatId && request.resource.data.get('receiverId','') in parent().participant_ids && request.resource.data.receiverId != request.auth.uid && request.resource.data.get('text','') is string && request.resource.data.get('text','').size() <= 4000;
+        allow update,delete: if false;
       }
     }
-
-    match /{document=**} {
-      allow read, write: if false;
-    }
+    match /{document=**} { allow read, write: if false; }
   }
 }

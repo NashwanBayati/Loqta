@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/services/secure_interactions.dart';
 import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:provider/provider.dart';
@@ -96,7 +97,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         'deletedAt': FieldValue.serverTimestamp(),
         'deleteReason': reason,
       });
-      await ChatService().scheduleChatsDeletionForProduct(widget.product.id);
+      // Chat history is retained independently from the listing.
       await FirebaseFirestore.instance
           .collection('products')
           .doc(widget.product.id)
@@ -415,7 +416,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: _boostProduct,
+                        onPressed: CoinService.mutationsEnabled ? _boostProduct : null,
                         icon: const Icon(Icons.rocket_launch),
                         label: Text(_tr('روّج المنتج (30 عملة)',
                             'Boost Product (30 coins)')),
@@ -1198,33 +1199,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     });
 
     try {
-      final postRef = FirebaseFirestore.instance
-          .collection('products')
-          .doc(widget.product.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) throw Exception('Product not found');
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final savedBy = List<String>.from(
-            data['savedBy'] as List? ?? data['likedBy'] as List? ?? const []);
-
-        var changed = false;
-        if (nextFavorite && !savedBy.contains(userId)) {
-          savedBy.add(userId);
-          changed = true;
-        } else if (!nextFavorite && savedBy.contains(userId)) {
-          savedBy.remove(userId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'savedBy': savedBy,
-          });
-        }
-      });
+      await SecureInteractions.listing('products', widget.product.id, 'save', active: nextFavorite);
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -1369,35 +1344,8 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     });
 
     try {
-      final postRef = FirebaseFirestore.instance
-          .collection('products')
-          .doc(widget.product.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) throw Exception('Product not found');
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final likedBy = List<String>.from(data['likedBy'] as List? ?? const []);
-
-        if (nextLiked && !likedBy.contains(likerId)) {
-          likedBy.add(likerId);
-        } else if (!nextLiked && likedBy.contains(likerId)) {
-          likedBy.remove(likerId);
-        }
-
-        tx.update(postRef, {
-          'likedBy': likedBy,
-          'likeCount': likedBy.length,
-          'hasNewLikesForSeller': nextLiked,
-        });
-
-        if (mounted) {
-          setState(() {
-            _likeCount = likedBy.length;
-          });
-        }
-      });
+      final response = await SecureInteractions.listing('products', widget.product.id, 'like', active: nextLiked);
+      if (mounted) setState(() => _likeCount = (response['count'] as num?)?.toInt() ?? _likeCount);
     } catch (_) {
       if (!mounted) return;
       setState(() {

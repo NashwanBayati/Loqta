@@ -109,7 +109,7 @@ class ChatService {
   ///
   /// Returns a stream of chats where the user is a participant.
   Stream<List<Chat>> getUserChats(String userId) async* {
-    await _backfillLegacyChatsForUser(userId);
+    if (userId.isEmpty || userId == 'guest_user') { yield []; return; }
 
     yield* _firestore
         .collection(ChatConstants.chatsCollection)
@@ -118,7 +118,8 @@ class ChatService {
         .asyncMap((snapshot) async {
       final chats = <Chat>[];
       for (var doc in snapshot.docs) {
-        await _ensureChatProductImage(doc.id, doc.data());
+        final hidden = doc.data()['hidden_by'] as List? ?? const [];
+        if (hidden.contains(userId)) continue;
         final chat = Chat.fromJson(doc.id, doc.data());
         chats.add(chat);
       }
@@ -352,7 +353,7 @@ class ChatService {
       }
 
       // Ensure chat has all required fields (backfill old chats)
-      await _ensureChatFields(chatId, chatData);
+      // Legacy chat membership fields must be migrated by an administrator.
 
       // Find the receiver (the other participant)
       // After backfill, participant_ids should exist
@@ -472,7 +473,7 @@ class ChatService {
       }
 
       // Ensure chat has required fields (participant_ids, unread_count, product_id)
-      await _ensureChatFields(chatId, chatData);
+      // Legacy chat membership fields must be migrated by an administrator.
 
       // Find the receiver (the other participant)
       final participantIds =
@@ -558,7 +559,7 @@ class ChatService {
       }
 
       // Ensure chat has required fields (participant_ids, unread_count, product_id)
-      await _ensureChatFields(chatId, chatData);
+      // Legacy chat membership fields must be migrated by an administrator.
 
       // Find the receiver (the other participant)
       final participantIds =
@@ -653,13 +654,9 @@ class ChatService {
     }
   }
 
-  /// Delete one chat and all of its messages.
-  Future<void> deleteChat(String chatId) async {
-    final chatRef =
-        _firestore.collection(ChatConstants.chatsCollection).doc(chatId);
-
-    await _deleteMessagesSubcollection(chatRef);
-    await chatRef.delete();
+  /// Hide a chat for this participant; the other participant retains history.
+  Future<void> hideChat(String chatId, String userId) async {
+    await _firestore.collection(ChatConstants.chatsCollection).doc(chatId).update({'hidden_by': FieldValue.arrayUnion([userId])});
   }
 
   /// Delete all chats linked to a product and their message history.

@@ -103,6 +103,7 @@ async function deleteUserCompletely(userId) {
     deleteUserChats(userId),
   ]);
 
+  await admin.firestore().collection('public_profiles').doc(userId).delete();
   await admin.firestore().collection('users').doc(userId).delete();
 
   try {
@@ -226,9 +227,11 @@ exports.sendChatNotification = functions.firestore
   .document('chats/{chatId}/messages/{messageId}')
   .onCreate(async (snap, context) => {
     const message = snap.data();
-    const receiverId = message.receiverId;
-    const senderId = message.senderId;
-    const senderName = message.senderName || 'مجهول';
+    const senderId = message.sender_id;
+    const chatSnap = await admin.firestore().collection('chats').doc(context.params.chatId).get();
+    const receiverId = privacy.otherParticipant(chatSnap.data(), senderId);
+    const sender = senderId ? await admin.firestore().collection('public_profiles').doc(senderId).get() : null;
+    const senderName = sender?.data()?.name || 'مجهول';
 
     if (!receiverId) return null;
     if (senderId && receiverId === senderId) return null;
@@ -239,8 +242,8 @@ exports.sendChatNotification = functions.firestore
     const fcmToken = userDoc.get('fcmToken');
     if (!fcmToken) return null;
 
-    const rawText = typeof message.text === 'string' ? message.text.trim() : '';
-    const body = rawText || 'لديك رسالة جديدة';
+    // Do not leak chat text or private attachments to the lock screen.
+    const body = 'لديك رسالة جديدة';
 
     const payload = {
       notification: {
@@ -425,24 +428,9 @@ exports.sendWeeklySellerNotification = functions.pubsub
     return sendBroadcastNotification({ title: pick.title, body: pick.body, type: 'promo_sell' });
   });
 
+// Retention: do not automatically destroy conversations after a listing is deleted.
 exports.cleanupDeletedListingChats = functions.pubsub
-  .schedule('0 3 * * *')
-  .timeZone('Asia/Baghdad')
-  .onRun(async () => {
-    const now = admin.firestore.Timestamp.now();
-    const chatsSnap = await admin.firestore()
-      .collection('chats')
-      .where('linked_listing_deleted', '==', true)
-      .where('chat_delete_after', '<=', now)
-      .get();
-
-    for (const chatDoc of chatsSnap.docs) {
-      await deleteChatMessages(chatDoc.ref);
-      await chatDoc.ref.delete();
-    }
-
-    return null;
-  });
+  .schedule('0 3 * * *').timeZone('Asia/Baghdad').onRun(async () => null);
 
 // ─── Daily 09:00 – Expiring Products Notification (personal per seller) ────
 exports.sendExpiringProductsNotifications = functions.pubsub
@@ -535,4 +523,77 @@ exports.adminDeleteUserCompletely = functions.https.onCall(async (data, context)
 
   await deleteUserCompletely(userId);
   return { success: true, userId };
+});
+// A server-managed public projection: no phone, email, coordinates, wallet,
+// auth provider, notification tokens or admin status are copied.
+const privacy = require('./privacy');
+exports.syncPublicProfile = functions.firestore.document('users/{uid}').onWrite(async (change, context) => {
+  const ref = admin.firestore().collection('public_profiles').doc(context.params.uid);
+  if (!change.after.exists) return ref.delete();
+  return ref.set(privacy.publicProfile(change.after.data() || {}));
+});
+
+function authenticatedMember(context) {
+  const uid=context.auth?.uid;
+  if (!uid || context.auth.token.firebase?.sign_in_provider === 'anonymous') throw new functions.https.HttpsError('unauthenticated','Sign in first');
+  return uid;
+}
+function validDocId(value) { return typeof value === 'string' && value.length > 0 && value.length <= 180 && !value.includes('/'); }
+function badInput() { return new functions.https.HttpsError('invalid-argument','Invalid request'); }
+// Compatibility with the existing listing cards. Only authenticated server code
+// can change engagement fields; migrate legacy public UID arrays to private
+// interaction documents in the subsequent release.
+exports.listingInteraction = functions.https.onCall(async (data,context) => {
+  const uid=authenticatedMember(context);
+  if (!['products','services'].includes(data?.collection) || !validDocId(data?.id) || !['save','like','view'].includes(data?.action) || (data.action!=='view' && typeof data.active!=='boolean')) throw badInput();
+  const db=admin.firestore(); const ref=db.collection(data.collection).doc(data.id);
+  return db.runTransaction(async tx=>{
+    const snap=await tx.get(ref); if(!snap.exists) throw new functions.https.HttpsError('not-found','Listing not found');
+    const listing=snap.data(); const field=data.action==='save'?'savedBy':'likedBy';
+    const ids=Array.isArray(listing[field])?[...new Set(listing[field].filter(x=>typeof x==='string'))]:[];
+    if(data.action==='view') {
+      const marker=ref.collection('viewers').doc(uid), seen=await tx.get(marker);
+      if(!seen.exists || seen.data().day!==new Date().toISOString().slice(0,10)) {
+        tx.set(marker,{day:new Date().toISOString().slice(0,10)}); tx.update(ref,{viewCount:admin.firestore.FieldValue.increment(1)});
+      }
+      return {ok:true};
+    }
+    const before=ids.includes(uid);
+    if(data.active===before) return {ok:true,count:ids.length};
+    if(data.active && ids.length>=5000) throw new functions.https.HttpsError('resource-exhausted','Interaction limit reached');
+    const next=data.active?[...ids,uid]:ids.filter(x=>x!==uid);
+    const update={[field]:next}; if(data.action==='like') update.likeCount=next.length;
+    tx.update(ref,update);
+    // Notification recipient derived from trusted listing owner; fixed content.
+    const owner=listing[data.collection==='products'?'sellerId':'ownerId'];
+    if(data.action==='like' && data.active && validDocId(owner) && owner!==uid){
+      const notif=db.collection('users').doc(owner).collection('notifications').doc();
+      tx.set(notif,{type:'post_like',message:'أعجب أحد المستخدمين بإعلانك',actorId:uid,postId:data.id,postType:data.collection==='products'?'product':'service',isRead:false,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    }
+    return {ok:true,count:next.length};
+  });
+});
+exports.sellerInteraction=functions.https.onCall(async(data,context)=>{
+  const uid=authenticatedMember(context); const target=data?.sellerId;
+  if(!validDocId(target)||target===uid||!['follow','rate'].includes(data?.action))throw badInput();
+  if(data.action==='follow'&&typeof data.active!=='boolean')throw badInput();
+  if(data.action==='rate'&&(!Number.isInteger(data.rating)||data.rating<1||data.rating>5))throw badInput();
+  const db=admin.firestore();const seller=db.collection('users').doc(target),actor=db.collection('users').doc(uid);
+  return db.runTransaction(async tx=>{
+    const sellerSnap=await tx.get(seller); if(!sellerSnap.exists)throw new functions.https.HttpsError('not-found','Seller not found');
+    const sellerData=sellerSnap.data();
+    if(data.action==='follow'){
+      const f=seller.collection('followers').doc(uid),g=actor.collection('following').doc(target),previous=await tx.get(f);
+      if(previous.exists===data.active)return {ok:true};
+      if(data.active){tx.set(f,{userId:uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});tx.set(g,{sellerId:target,createdAt:admin.firestore.FieldValue.serverTimestamp()});}
+      else{tx.delete(f);tx.delete(g);}
+      tx.update(seller,{followerCount:Math.max(0,(Number(sellerData.followerCount)||0)+(data.active?1:-1))});
+    }else{
+      const rate=seller.collection('seller_ratings').doc(uid),previous=await tx.get(rate),old=previous.exists?previous.data().rating:null;
+      const n=Math.max(0,Number(sellerData.sellerRatingCount)||0),avg=Number(sellerData.sellerRatingAvg)||0;
+      const count=old==null?n+1:Math.max(1,n);const total=old==null?avg*n+data.rating:avg*n-old+data.rating;
+      tx.set(rate,{userId:uid,rating:data.rating,updatedAt:admin.firestore.FieldValue.serverTimestamp()});tx.update(seller,{sellerRatingCount:count,sellerRatingAvg:Math.max(0,Math.min(5,total/count))});
+    }
+    return {ok:true};
+  });
 });

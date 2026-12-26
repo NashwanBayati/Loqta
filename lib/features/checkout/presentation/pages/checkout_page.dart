@@ -468,16 +468,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
   }
 
   void _placeOrder() {
-    // TODO: Implement place order functionality
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(AppLocalizations.of(context)!.orderPlacedSuccessfully),
-        backgroundColor: AppColors.success,
-      ),
-    );
-
-    // Navigate back to home or orders page
-    Navigator.popUntil(context, (route) => route.isFirst);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Online ordering is not available. Contact the seller directly. / الطلب الإلكتروني غير متاح؛ تواصل مع البائع مباشرة.')));
   }
 
   void _selectAddress() async {

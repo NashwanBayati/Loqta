@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'dart:io';
@@ -38,10 +37,6 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
   bool _hasCar = false;
   bool _salaryByAgreement = false;
   String? _selectedCity;
-  String _locationSource = 'home1';
-  double? _locationLat;
-  double? _locationLng;
-  bool _resolvingLocation = false;
   final ImagePicker _picker = ImagePicker();
 
   bool get _isEditMode => widget.initialService != null;
@@ -66,9 +61,6 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
     _hasTeam = s.hasTeam;
     _hasCar = s.hasCar;
     _selectedCity = s.city.isNotEmpty ? s.city : null;
-    _locationSource = s.locationSource ?? 'home1';
-    _locationLat = s.locationLat;
-    _locationLng = s.locationLng;
   }
 
   @override
@@ -147,79 +139,12 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
     });
   }
 
-  Future<void> _resolveSelectedLocation() async {
-    final authService = context.read<EnhancedAuthService>();
-    final appUser = authService.appUser;
-
-    setState(() {
-      _resolvingLocation = true;
-    });
-
-    try {
-      if (_locationSource == 'home1') {
-        _locationLat = appUser?.homeAddress1Lat;
-        _locationLng = appUser?.homeAddress1Lng;
-      } else if (_locationSource == 'home2') {
-        _locationLat = appUser?.homeAddress2Lat;
-        _locationLng = appUser?.homeAddress2Lng;
-      } else {
-        final enabled = await Geolocator.isLocationServiceEnabled();
-        if (!enabled) {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('يرجى تفعيل خدمة الموقع')),
-          );
-          return;
-        }
-
-        var permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-        }
-        if (permission == LocationPermission.denied ||
-            permission == LocationPermission.deniedForever) {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('إذن الموقع مطلوب')),
-          );
-          return;
-        }
-
-        final position = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high,
-        );
-        _locationLat = position.latitude;
-        _locationLng = position.longitude;
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _resolvingLocation = false;
-        });
-      }
-    }
-  }
-
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     if (_selectedCity == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
             content: Text('اختر المدينة'), backgroundColor: Colors.red),
-      );
-      return;
-    }
-
-    if (_locationLat == null || _locationLng == null) {
-      await _resolveSelectedLocation();
-    }
-
-    if (_locationLat == null || _locationLng == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('حدد الموقع: المنزل أو العمل أو الموقع الحالي'),
-          backgroundColor: Colors.red,
-        ),
       );
       return;
     }
@@ -242,9 +167,6 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
       hasTeam: _hasTeam,
       hasCar: _hasCar,
       salary: salary,
-      locationSource: _locationSource,
-      locationLat: _locationLat,
-      locationLng: _locationLng,
       postedAt: existing?.postedAt ?? DateTime.now(),
       isFavorite: existing?.isFavorite ?? false,
       isLiked: existing?.isLiked ?? false,
@@ -503,63 +425,7 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
                       ),
                       const SizedBox(height: 12),
 
-                      DropdownButtonFormField<String>(
-                        value: _locationSource,
-                        isExpanded: true,
-                        decoration: _inputDecoration('مصدر الموقع *'),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'home1',
-                            child: Text('المنزل'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'home2',
-                            child: Text('العمل'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'current',
-                            child: Text('الموقع الحالي'),
-                          ),
-                        ],
-                        onChanged: (value) async {
-                          if (value == null) return;
-                          setState(() {
-                            _locationSource = value;
-                          });
-                          await _resolveSelectedLocation();
-                        },
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          if (_resolvingLocation)
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          else
-                            Icon(
-                              _locationLat != null && _locationLng != null
-                                  ? Icons.check_circle_outline
-                                  : Icons.location_off_outlined,
-                              size: 16,
-                              color:
-                                  _locationLat != null && _locationLng != null
-                                      ? Colors.green
-                                      : Colors.orange,
-                            ),
-                          const SizedBox(width: 8),
-                          const Expanded(
-                            child:
-                                Text('سيتم حفظ الموقع وحساب المسافة في اكتشف'),
-                          ),
-                          TextButton(
-                            onPressed: _resolveSelectedLocation,
-                            child: const Text('تحديث'),
-                          ),
-                        ],
-                      ),
+                      const Text('نعرض المحافظة فقط ولا نشارك الإحداثيات الخاصة.'),
                       const SizedBox(height: 12),
 
                       // Age

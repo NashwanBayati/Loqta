@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/models/category.dart';
 import '../../../../core/models/product.dart';
-import '../../../../core/services/mock_data_service.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/category_chip.dart';
@@ -25,6 +25,10 @@ class _SearchPageState extends State<SearchPage> {
   List<Product> _filteredProducts = [];
   List<Category> _categories = [];
   bool _isSearching = false;
+  bool _loading = false;
+  bool _hasMore = true;
+  String? _loadError;
+  DocumentSnapshot<Map<String,dynamic>>? _cursor;
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +36,7 @@ class _SearchPageState extends State<SearchPage> {
 
     return Scaffold(
       appBar: CustomAppBar(
-        title: l10n.search,
+        title: Localizations.localeOf(context).languageCode == 'ar' ? 'البحث' : 'Search',
         actions: [
           IconButton(
             icon: const Icon(Icons.filter_list),
@@ -102,7 +106,7 @@ class _SearchPageState extends State<SearchPage> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    '${_filteredProducts.length} ${l10n.results}',
+                    '${_filteredProducts.length} ${l10n.results} (loaded listings)',
                     style: AppTextStyles.bodyMedium.copyWith(
                       color: AppColors.textSecondary,
                     ),
@@ -121,6 +125,9 @@ class _SearchPageState extends State<SearchPage> {
               ),
             ),
 
+          if (_loadError != null) TextButton(onPressed: _loadData, child: Text(_loadError!)),
+          if (_loading) const LinearProgressIndicator(),
+          if (_hasMore && !_loading) TextButton(onPressed: _loadData, child: const Text('تحميل نتائج إضافية / Load more listings')),
           // Products Grid
           Expanded(
             child: _filteredProducts.isEmpty
@@ -237,12 +244,27 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
-  void _loadData() {
-    setState(() {
-      _allProducts = MockDataService.getProducts();
-      _filteredProducts = _allProducts;
-      _categories = MockDataService.getCategories();
-    });
+  Future<void> _loadData() async {
+    if (_loading || !_hasMore) return;
+    setState(() { _loading = true; _loadError = null; });
+    try {
+      var query = FirebaseFirestore.instance.collection('products').orderBy(FieldPath.documentId).limit(50);
+      if (_cursor != null) query = query.startAfterDocument(_cursor!);
+      final page = await query.get();
+      final products = <Product>[];
+      for (final doc in page.docs) {
+        try { products.add(Product.fromJson(doc.data())); } catch (_) { /* malformed legacy item */ }
+      }
+      if (!mounted) return;
+      setState(() {
+        _cursor = page.docs.isEmpty ? _cursor : page.docs.last;
+        _hasMore = page.docs.length == 50;
+        _allProducts = [..._allProducts, ...products];
+      });
+      _onSearchChanged(_searchController.text);
+    } catch (_) {
+      if (mounted) setState(() => _loadError = 'تعذر تحميل الإعلانات. أعد المحاولة / Retry loading');
+    } finally { if (mounted) setState(() => _loading = false); }
   }
 
   void _onCategorySelected(String categoryId) {

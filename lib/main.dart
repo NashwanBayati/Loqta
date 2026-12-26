@@ -230,7 +230,7 @@ class AuthWrapper extends StatelessWidget {
         // If user is authenticated, go to home
         if (authService.isAuthenticated) {
           print(
-              '[AUTH] AuthWrapper: User authenticated - ${authService.appUser?.name ?? authService.user?.email}');
+              '[AUTH] AuthWrapper: User authenticated');
           return const HomePage();
         }
 

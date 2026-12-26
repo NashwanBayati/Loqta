@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'dart:typed_data';
@@ -48,7 +47,6 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
   bool _deliveryPriceByAgreement = false;
   String _currency = 'USD';
   String _selectedCity = 'Baghdad';
-  String _locationSource = 'home1';
 
   void _syncConditionWithLocale() {
     if (_isArabic) {
@@ -76,9 +74,6 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
     _syncConditionWithLocale();
   }
 
-  double? _listingLat;
-  double? _listingLng;
-  bool _isResolvingLocation = false;
 
   bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
   String _tr(String ar, String en) => _isArabic ? ar : en;
@@ -201,65 +196,6 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
     });
   }
 
-  Future<void> _resolveListingLocation(EnhancedAuthService authService) async {
-    setState(() {
-      _isResolvingLocation = true;
-    });
-
-    try {
-      if (_locationSource == 'home1') {
-        _listingLat = authService.appUser?.homeAddress1Lat;
-        _listingLng = authService.appUser?.homeAddress1Lng;
-      } else if (_locationSource == 'home2') {
-        _listingLat = authService.appUser?.homeAddress2Lat;
-        _listingLng = authService.appUser?.homeAddress2Lng;
-      } else {
-        final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-        if (!serviceEnabled) {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_tr(
-                'يرجى تفعيل خدمة الموقع',
-                'Please enable location services',
-              )),
-            ),
-          );
-          return;
-        }
-
-        var permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-        }
-        if (permission == LocationPermission.denied ||
-            permission == LocationPermission.deniedForever) {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                _tr('تم رفض إذن الموقع', 'Location permission denied'),
-              ),
-            ),
-          );
-          return;
-        }
-
-        final position = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high,
-        );
-        _listingLat = position.latitude;
-        _listingLng = position.longitude;
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isResolvingLocation = false;
-        });
-      }
-    }
-  }
-
   Future<void> _uploadProduct(
     ProductService productService,
     EnhancedAuthService authService,
@@ -280,32 +216,12 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
     final price =
         double.tryParse(_priceController.text.replaceAll(',', '.')) ?? 0;
 
-    await _resolveListingLocation(authService);
-    if (_listingLat == null || _listingLng == null) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _tr(
-              'حدد الموقع من المنزل أو العمل أو الموقع الحالي',
-              'Please select a valid location source (Home 1, Home 2, or current location)',
-            ),
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
     final attributes = <String, dynamic>{
       'city': _selectedCity,
       'brand': _brandController.text.trim(),
       'color': _colorController.text.trim(),
       'listingMode': _listingMode,
       'deliveryMode': _deliveryMode,
-      'locationSource': _locationSource,
-      'locationLat': _listingLat,
-      'locationLng': _listingLng,
     };
 
     if (_deliveryMode == 'delivery_available') {
@@ -348,9 +264,6 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
       sellerName: authService.appUser?.name ?? 'Unknown',
       sellerAvatar: authService.appUser?.profileImageUrl ?? '',
       city: _selectedCity,
-      locationSource: _locationSource,
-      locationLat: _listingLat,
-      locationLng: _listingLng,
       brand: _brandController.text.trim(),
       colors: _colorController.text.trim().isNotEmpty
           ? <String>[_colorController.text.trim()]
@@ -538,69 +451,7 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    _buildDropdown(
-                      label: _tr('مصدر الموقع', 'Location source'),
-                      value: _locationSource,
-                      items: [
-                        DropdownMenuItem(
-                          value: 'home1',
-                          child: Text(_tr('المنزل', 'Home')),
-                        ),
-                        DropdownMenuItem(
-                          value: 'home2',
-                          child: Text(_tr('العمل', 'Work')),
-                        ),
-                        DropdownMenuItem(
-                          value: 'current',
-                          child: Text(_tr('الموقع الحالي', 'Current location')),
-                        ),
-                      ],
-                      onChanged: (v) async {
-                        if (v == null) return;
-                        setState(() {
-                          _locationSource = v;
-                        });
-                        await _resolveListingLocation(authService);
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        if (_isResolvingLocation)
-                          const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        else
-                          Icon(
-                            _listingLat != null && _listingLng != null
-                                ? Icons.check_circle_outline
-                                : Icons.location_off_outlined,
-                            size: 16,
-                            color: _listingLat != null && _listingLng != null
-                                ? Colors.green
-                                : Colors.orange,
-                          ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _listingLat != null && _listingLng != null
-                                ? _tr('الموقع جاهز للنشر',
-                                    'Location ready for publish')
-                                : _tr(
-                                    'لم يتم العثور على موقع لهذا الخيار',
-                                    'No location found for this option',
-                                  ),
-                            style: AppTextStyles.bodySmall,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () => _resolveListingLocation(authService),
-                          child: Text(_tr('تحديث', 'Refresh')),
-                        ),
-                      ],
-                    ),
+                    Text(_tr('نعرض المحافظة فقط؛ لا نشارك عنوانك أو إحداثيات المنزل.', 'Only the governorate is published, not your address or home coordinates.')),
                     const SizedBox(height: 12),
                     _buildDropdown(
                       label: _tr('الحالة', 'Condition'),

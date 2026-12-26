@@ -162,7 +162,7 @@ class _OrdersPageState extends State<OrdersPage>
           ),
           const SizedBox(height: 8),
           Text(
-            l10n.startShoppingToSeeOrders,
+            'Online orders are not available. / الطلبات الإلكترونية غير مفعّلة',
             style: AppTextStyles.bodyMedium.copyWith(
               color: AppColors.textSecondary,
             ),
@@ -467,91 +467,8 @@ class _OrdersPageState extends State<OrdersPage>
   }
 
   void _loadOrders() {
-    // Mock orders - in real app, this would come from a service
-    setState(() {
-      _orders = [
-        Order(
-          id: 'ORD-001',
-          status: OrderStatus.delivered,
-          orderDate: DateTime.now().subtract(const Duration(days: 5)),
-          deliveryDate: DateTime.now().subtract(const Duration(days: 2)),
-          total: 1250.0,
-          items: [
-            OrderItem(
-              productName: 'Regular Fit Slogan',
-              productImage:
-                  'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?w=400',
-              quantity: 2,
-              price: 1190.0,
-              size: 'M',
-              color: 'Black',
-            ),
-          ],
-          shippingAddress: '123 Main Street, Apartment 4B\nNew York, NY 10001',
-          paymentMethod: 'Cash on Delivery',
-        ),
-        Order(
-          id: 'ORD-002',
-          status: OrderStatus.shipped,
-          orderDate: DateTime.now().subtract(const Duration(days: 3)),
-          deliveryDate: DateTime.now().add(const Duration(days: 2)),
-          total: 2500.0,
-          items: [
-            OrderItem(
-              productName: 'Classic Denim Jacket',
-              productImage:
-                  'https://images.unsplash.com/photo-1544022613-e87ca75a784a?w=400',
-              quantity: 1,
-              price: 2500.0,
-              size: 'L',
-              color: 'Blue',
-            ),
-          ],
-          shippingAddress: '456 Oak Avenue, Unit 12\nBrooklyn, NY 11201',
-          paymentMethod: 'Cash on Delivery',
-        ),
-        Order(
-          id: 'ORD-003',
-          status: OrderStatus.processing,
-          orderDate: DateTime.now().subtract(const Duration(days: 1)),
-          deliveryDate: DateTime.now().add(const Duration(days: 5)),
-          total: 1800.0,
-          items: [
-            OrderItem(
-              productName: 'Elegant Summer Dress',
-              productImage:
-                  'https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=400',
-              quantity: 1,
-              price: 1800.0,
-              size: 'M',
-              color: 'Pink',
-            ),
-          ],
-          shippingAddress: '123 Main Street, Apartment 4B\nNew York, NY 10001',
-          paymentMethod: 'Cash on Delivery',
-        ),
-        Order(
-          id: 'ORD-004',
-          status: OrderStatus.cancelled,
-          orderDate: DateTime.now().subtract(const Duration(days: 7)),
-          deliveryDate: null,
-          total: 800.0,
-          items: [
-            OrderItem(
-              productName: 'Kids Colorful T-Shirt',
-              productImage:
-                  'https://images.unsplash.com/photo-1503341504253-dff4815485f1?w=400',
-              quantity: 1,
-              price: 800.0,
-              size: '6Y',
-              color: 'Red',
-            ),
-          ],
-          shippingAddress: '123 Main Street, Apartment 4B\nNew York, NY 10001',
-          paymentMethod: 'Cash on Delivery',
-        ),
-      ];
-    });
+    // No ordering backend is available. Do not impersonate real order history.
+    setState(() => _orders = []);
   }
 
   void _reorder(Order order) {
