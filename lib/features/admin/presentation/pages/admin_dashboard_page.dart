@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../support/presentation/pages/support_receiver_page.dart';
 
 class AdminDashboardPage extends StatefulWidget {
   const AdminDashboardPage({super.key});
@@ -31,7 +32,11 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   @override
   void initState() {
     super.initState();
-    _loadUsers(reset: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final auth = context.read<EnhancedAuthService>();
+      if (!auth.isGuest && auth.appUser?.isAdmin == true) _loadUsers(reset: true);
+    });
   }
 
   @override
@@ -43,13 +48,19 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   @override
   Widget build(BuildContext context) {
     final authService = context.watch<EnhancedAuthService>();
-    final isAdmin = authService.appUser?.isAdmin ?? false;
+    final isAdmin = !authService.isGuest && authService.appUser?.isAdmin == true;
 
     return DefaultTabController(
       length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('لوحة تحكم المشرف'),
+          actions: [if (isAdmin) IconButton(
+            tooltip: 'استقبال طلبات الدعم',
+            icon: const Icon(Icons.support_agent),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => const SupportReceiverPage())),
+          )],
           bottom: const TabBar(
             tabs: [
               Tab(text: 'المستخدمون'),
@@ -68,7 +79,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       child: Padding(
         padding: EdgeInsets.all(24),
         child: Text(
-          'لا يوجد صلاحية وصول. يجب أن يكون الحقل isAdmin = true في مستند المستخدم الخاص بك.',
+          'لا توجد لديك صلاحية الوصول إلى لوحة الإدارة.',
           textAlign: TextAlign.center,
         ),
       ),

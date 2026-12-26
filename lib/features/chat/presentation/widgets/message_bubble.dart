@@ -368,13 +368,13 @@ class MessageBubble extends StatelessWidget {
 
   Widget _buildTextOrLinks(BuildContext context) {
     final text = message.text.trim();
-    final isWhatsAppLink = text.startsWith('https://wa.me/');
+    final isWhatsAppLink = RegExp(r'^https://wa\.me/\+?[1-9][0-9]{6,14}$').hasMatch(text);
     final mapUri = _extractMapUri(text);
 
     if (isWhatsAppLink) {
       return InkWell(
         onTap: () async {
-          await _launchExternalUri(Uri.parse(text));
+          await _launchExternalUri(Uri.parse(text.replaceFirst('wa.me/+', 'wa.me/')));
         },
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -382,15 +382,19 @@ class MessageBubble extends StatelessWidget {
             const Icon(Icons.chat, color: Colors.green, size: 20),
             const SizedBox(width: 6),
             Flexible(
-              child: Text(
-                'افتح واتساب',
-                style: TextStyle(
-                  color: isCurrentUser
-                      ? Theme.of(context).colorScheme.onPrimary
-                      : Colors.green,
-                  decoration: TextDecoration.underline,
-                  fontWeight: FontWeight.bold,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('افتح واتساب', style: TextStyle(
+                    color: isCurrentUser ? Theme.of(context).colorScheme.onPrimary : Colors.green,
+                    decoration: TextDecoration.underline, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 3),
+                  Text('+${text.split('/').last.replaceFirst('+', '')}',
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(fontSize: 12, color: isCurrentUser
+                      ? Theme.of(context).colorScheme.onPrimary : Theme.of(context).colorScheme.onSurface)),
+                ],
               ),
             ),
           ],

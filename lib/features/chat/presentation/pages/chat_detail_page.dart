@@ -9,7 +9,15 @@ import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../../core/services/chat_presence_service.dart';
 import '../../../../core/models/product.dart';
 import '../../../../core/models/service.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:intl/intl.dart';
+import '../../../../core/utils/whatsapp_number.dart';
+import '../../../../core/services/whatsapp_contact_store.dart';
+import '../../../../core/services/saved_location_store.dart';
+import '../../../../core/widgets/whatsapp_contact_dialog.dart';
+import '../widgets/chat_quick_actions.dart';
+import '../widgets/chat_list_item.dart';
 import '../../../../l10n/app_localizations.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -27,6 +35,7 @@ class ChatDetailPage extends StatefulWidget {
   final String? productId;
   final String? productTitle;
   final String? productImageUrl;
+  final String? supportCategory, supportSubject;
 
   const ChatDetailPage({
     required this.chatId,
@@ -39,6 +48,7 @@ class ChatDetailPage extends StatefulWidget {
     this.productId,
     this.productTitle,
     this.productImageUrl,
+    this.supportCategory, this.supportSubject,
     Key? key,
   }) : super(key: key);
 
@@ -47,18 +57,115 @@ class ChatDetailPage extends StatefulWidget {
 }
 
 class _ChatDetailPageState extends State<ChatDetailPage> {
-  String get _chatHeaderTitle {
-    final rawTitle = widget.productTitle?.trim();
-    if (rawTitle == null || rawTitle.isEmpty) {
-      return widget.otherUserName;
-    }
+  bool get _arabic => Localizations.localeOf(context).languageCode == 'ar';
+  String _tr(String ar, String en) => _arabic ? ar : en;
+  bool _sharing = false;
+  SavedWhatsAppContact? _savedWhatsApp;
+  WhatsAppNumber? _sessionWhatsApp;
+  SavedLocations _savedLocations = const SavedLocations();
+  late final Future<String?> _listingSubtitle;
 
-    final words =
-        rawTitle.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.length <= 2) {
-      return rawTitle;
+  bool get _isSameSignedInUser {
+    final current = FirebaseAuth.instance.currentUser;
+    return current != null && !current.isAnonymous && current.uid == widget.currentUserId;
+  }
+
+  void _notice(String message) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _loadWhatsApp() async {
+    if (!_isSameSignedInUser) return;
+    try {
+      final result = await WhatsAppContactStore(widget.currentUserId).load();
+      if (mounted && _isSameSignedInUser) setState(() => _savedWhatsApp = result);
+    } catch (_) {}
+  }
+
+  Future<void> _loadSavedLocations() async {
+    if (!_isSameSignedInUser) return;
+    try {
+      final result = await SavedLocationStore(widget.currentUserId).load();
+      if (mounted && _isSameSignedInUser) setState(() => _savedLocations = result);
+    } catch (_) {}
+  }
+
+  Future<String?> _loadListingSubtitle() async {
+    final id = widget.productId?.trim();
+    if (id == null || id.isEmpty) return null;
+    try {
+      for (final collection in ['products', 'services']) {
+        final data = (await FirebaseFirestore.instance.collection(collection).doc(id).get()).data();
+        if (data == null) continue;
+        final price = data['price'];
+        final salary = data['salary'];
+        final city = data['city']?.toString() ?? '';
+        final currency = data['currency']?.toString() ?? '';
+        final label = price is num ? '${NumberFormat.decimalPattern().format(price)} $currency'.trim()
+            : salary?.toString() ?? '';
+        return [label, city].where((a) => a.trim().isNotEmpty).join(' · ');
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Widget _linkedListingCard(bool deleted) {
+    if (widget.supportCategory != null) {
+      return Padding(padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        child: Card(child: ListTile(
+          leading: const Icon(Icons.support_agent),
+          title: Text(supportCategoryLabel(widget.supportCategory, _arabic)),
+          subtitle: Text(widget.supportSubject ?? widget.productTitle ?? ''),
+        )));
     }
-    return '${words.take(2).join(' ')}...';
+    if (widget.productId?.trim().isNotEmpty != true) return const SizedBox.shrink();
+    final title = widget.productTitle?.trim() ?? '';
+    if (title.isEmpty) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Material(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          key: const Key('chat-linked-listing'),
+          onTap: deleted ? null : _openLinkedListing,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(padding: const EdgeInsets.all(9),
+            child: Row(children: [
+              ClipRRect(borderRadius: BorderRadius.circular(10),
+                child: SizedBox(width: 48, height: 48,
+                  child: _listingImage(widget.productImageUrl))),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+                if (!deleted) FutureBuilder<String?>(future: _listingSubtitle,
+                  builder: (_, snap) => Text(
+                    snap.data?.isNotEmpty == true ? snap.data! : _tr('منشور مرتبط بالمحادثة', 'Linked listing'),
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall)),
+              ])),
+              const SizedBox(width: 6),
+              Text(deleted ? _tr('غير متاح', 'Unavailable') : _tr('عرض الإعلان', 'View listing'),
+                style: TextStyle(color: colors.primary, fontSize: 11,
+                  fontWeight: FontWeight.w700)),
+              const Icon(Icons.chevron_right, size: 18),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _listingImage(String? url) {
+    if (url != null && (url.startsWith('http://') || url.startsWith('https://'))) {
+      return Image.network(url, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.image_outlined));
+    }
+    if (url?.startsWith('assets/') == true) {
+      return Image.asset(url!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.image_outlined));
+    }
+    return const Icon(Icons.image_outlined);
   }
 
   Future<void> _openLinkedListing() async {
@@ -170,9 +277,10 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   Future<void> _pickAndSendImage() async {
     final picker = ImagePicker();
     try {
+      if (!_isSameSignedInUser) return;
       final pickedFile =
           await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
-      if (pickedFile != null) {
+      if (pickedFile != null && mounted && _isSameSignedInUser) {
         // Bild in Firebase Storage hochladen
         final fileName = DateTime.now().millisecondsSinceEpoch.toString() +
             '_' +
@@ -189,133 +297,58 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
           senderAvatar: widget.currentUserAvatar,
           imagePaths: [downloadUrl],
         );
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم إرسال الصورة!')),
-        );
+        _notice(_tr('تم إرسال الصورة!', 'Photo sent.'));
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('حدث خطأ أثناء إرسال الصورة: $e')),
-      );
+      _notice(_tr('تعذر إرسال الصورة.', 'Could not send photo.'));
     }
   }
 
-  void _showPlusMenu() {
-    final l10n = AppLocalizations.of(context)!;
-    final authService =
-        Provider.of<EnhancedAuthService>(context, listen: false);
-    final appUser = authService.appUser;
-    String? whatsappNumber = appUser?.phoneNumber;
-    TextEditingController _waController =
-        TextEditingController(text: whatsappNumber ?? '');
-    bool hasWhatsApp = whatsappNumber != null && whatsappNumber.isNotEmpty;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => Padding(
-        padding: MediaQuery.of(context).viewInsets,
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.home),
-              title: Text(l10n.sendHomeLocation),
-              onTap: () {
-                Navigator.pop(context);
-                _sendLocation(type: 'home');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.work),
-              title: Text(l10n.sendWorkLocation),
-              onTap: () {
-                Navigator.pop(context);
-                _sendLocation(type: 'work');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.my_location),
-              title: Text(l10n.sendCurrentLocation),
-              onTap: () {
-                Navigator.pop(context);
-                _sendLocation(type: 'current');
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.photo),
-              title: const Text('إرسال صورة'),
-              onTap: () async {
-                Navigator.pop(context);
-                await _pickAndSendImage();
-              },
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.chat, color: Colors.green),
-              title: Text('إرسال رقم واتساب الخاص بي'),
-              subtitle: hasWhatsApp
-                  ? Text(whatsappNumber ?? '')
-                  : Text('أدخل رقمك لإرسال رابط واتساب'),
-              onTap: hasWhatsApp
-                  ? () {
-                      Navigator.pop(context);
-                      _sendWhatsAppLink(whatsappNumber!);
-                    }
-                  : null,
-            ),
-            if (!hasWhatsApp)
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _waController,
-                        keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(
-                          labelText: 'WhatsApp Nummer',
-                          hintText: '+964...',
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.send, color: Colors.green),
-                      onPressed: () {
-                        final number = _waController.text.trim();
-                        if (number.isNotEmpty) {
-                          Navigator.pop(context);
-                          _sendWhatsAppLink(number);
-                        }
-                      },
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _sendWhatsAppLink(String number) async {
-    final waNumber = number.replaceAll(RegExp(r'[^\d+]'), '');
-    final waUrl = 'https://wa.me/$waNumber';
+  Future<void> _shareWhatsApp() async {
+    if (_sharing || !_isSameSignedInUser) return;
+    setState(() => _sharing = true);
     try {
-      await _chatService.sendMessage(
-        chatId: widget.chatId,
-        senderId: widget.currentUserId,
-        senderName: widget.currentUserName,
-        senderAvatar: widget.currentUserAvatar,
-        text: waUrl,
+      final store = WhatsAppContactStore(widget.currentUserId);
+      SavedWhatsAppContact? saved;
+      try { saved = await store.load(); } catch (_) {}
+      if (!mounted || !_isSameSignedInUser) return;
+      final user = context.read<EnhancedAuthService>().appUser;
+      final oldContact = user?.hasWhatsApp == true
+          ? WhatsAppNumber.parse(user?.phoneNumber ?? '') : null;
+      final initial = saved?.number ?? _sessionWhatsApp ?? oldContact;
+      final choice = await showWhatsAppContactDialog(context,
+        initial: initial, recipient: widget.otherUserName,
+        localOnly: saved?.localOnly ?? false,
+        legacySuggestion: saved == null && _sessionWhatsApp == null && oldContact != null);
+      if (choice == null || !mounted || !_isSameSignedInUser) return;
+      await _chatService.sendWhatsAppMessage(
+        chatId: widget.chatId, senderId: widget.currentUserId,
+        senderName: widget.currentUserName, senderAvatar: widget.currentUserAvatar,
+        link: choice.number.link,
       );
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('WhatsApp-Link gesendet!')),
-      );
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Fehler beim Senden des WhatsApp-Links: $e')),
-      );
+      if (!mounted || !_isSameSignedInUser) return;
+      setState(() => _sessionWhatsApp = choice.number);
+      if (choice.saveToProfile) {
+        try {
+          final result = await store.save(choice.number);
+          if (!mounted || !_isSameSignedInUser) return;
+          setState(() => _savedWhatsApp = result);
+          _notice(result.localOnly
+            ? _tr('تم الإرسال وحفظ الرقم على هذا الجهاز فقط. المزامنة غير متاحة حالياً.',
+                  'Sent and saved on this device only. Account sync is unavailable.')
+            : _tr('تم إرسال الرقم وحفظه في حسابك.', 'Number sent and saved in your account.'));
+        } catch (_) {
+          _notice(_tr('تم إرسال الرقم، لكن تعذر حفظه في الحساب.',
+              'Number sent, but could not save it to your account.'));
+        }
+      } else {
+        _notice(_tr('تم إرسال رقم واتساب.', 'WhatsApp number sent.'));
+      }
+    } catch (_) {
+      if (mounted) _notice(_tr('تعذر إرسال رقم واتساب، حاول مجدداً.',
+          'Could not send WhatsApp number. Please try again.'));
+    } finally {
+      if (mounted) setState(() => _sharing = false);
     }
   }
 
@@ -323,6 +356,9 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   void initState() {
     super.initState();
     _chatService = ChatService();
+    _listingSubtitle = _loadListingSubtitle();
+    _loadWhatsApp();
+    _loadSavedLocations();
     _messagesStream = _chatService.getChatMessages(widget.chatId);
     ChatPresenceService.setActiveChat(widget.chatId);
     _markMessagesAsRead();
@@ -354,7 +390,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
 
   void _sendMessage() async {
     final text = _messageController.text.trim();
-    if (text.isEmpty || _sending) return;
+    if (text.isEmpty || _sending || !_isSameSignedInUser) return;
     setState(() => _sending = true);
     try {
       await _chatService.sendMessage(
@@ -364,6 +400,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
         senderAvatar: widget.currentUserAvatar,
         text: text,
       );
+      if (!mounted) return;
       _messageController.clear();
       // Nach unten scrollen
       await Future.delayed(const Duration(milliseconds: 100));
@@ -375,90 +412,93 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
         );
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Fehler beim Senden: $e')),
-      );
+      _notice(_tr('تعذر إرسال الرسالة.', 'Could not send message.'));
     } finally {
-      setState(() => _sending = false);
+      if (mounted) setState(() => _sending = false);
     }
   }
 
-  Future<void> _sendLocation({required String type}) async {
-    final authService =
-        Provider.of<EnhancedAuthService>(context, listen: false);
-    final appUser = authService.appUser;
-    String locationName = '';
-    double? lat;
-    double? lng;
-    if (type == 'home') {
-      locationName = 'Home';
-      lat = appUser?.homeAddress1Lat;
-      lng = appUser?.homeAddress1Lng;
-    } else if (type == 'work') {
-      locationName = 'Work';
-      lat = appUser?.homeAddress2Lat;
-      lng = appUser?.homeAddress2Lng;
-    } else if (type == 'current') {
-      locationName = 'Aktueller Standort';
-    }
-    if ((type == 'home' || type == 'work') && (lat == null || lng == null)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Kein $locationName-Standort gespeichert!')),
-      );
-      return;
-    }
+  Future<void> _sendLocation(ChatShareLocation source) async {
+    if (_sharing || !_isSameSignedInUser) return;
+    setState(() => _sharing = true);
     try {
-      await _chatService.sendLocationMessage(
-        chatId: widget.chatId,
-        senderId: widget.currentUserId,
-        senderName: widget.currentUserName,
-        senderAvatar: widget.currentUserAvatar,
-        locationName: locationName,
-        latitude: lat,
-        longitude: lng,
-      );
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Fehler beim Senden des Standorts: $e')),
-      );
-    }
-  }
-
-  void _showLocationMenu() {
-    final l10n = AppLocalizations.of(context)!;
-    showModalBottomSheet(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.home),
-              title: Text(l10n.sendHomeLocation),
-              onTap: () {
-                Navigator.pop(context);
-                _sendLocation(type: 'home');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.work),
-              title: Text(l10n.sendWorkLocation),
-              onTap: () {
-                Navigator.pop(context);
-                _sendLocation(type: 'work');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.my_location),
-              title: Text(l10n.sendCurrentLocation),
-              onTap: () {
-                Navigator.pop(context);
-                _sendLocation(type: 'current');
-              },
-            ),
+      double? lat, lng;
+      final name = switch (source) {
+        ChatShareLocation.current => _tr('الموقع الحالي', 'Current location'),
+        ChatShareLocation.home => _tr('موقع البيت', 'Home location'),
+        ChatShareLocation.work => _tr('موقع العمل', 'Work location'),
+      };
+      if (source == ChatShareLocation.current) {
+        var permission = await Geolocator.checkPermission();
+        if (permission == LocationPermission.denied) {
+          permission = await Geolocator.requestPermission();
+        }
+        if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+          _notice(_tr('اسمح للتطبيق بالوصول إلى موقعك.', 'Allow location access to share your current location.'));
+          return;
+        }
+        final point = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 18)));
+        lat = point.latitude;
+        lng = point.longitude;
+      } else {
+        final saved = await SavedLocationStore(widget.currentUserId).load();
+        if (!mounted || !_isSameSignedInUser) return;
+        setState(() => _savedLocations = saved);
+        final point = source == ChatShareLocation.home ? saved.home : saved.work;
+        lat = point?.latitude; lng = point?.longitude;
+      }
+      if (!mounted || !_isSameSignedInUser) return;
+      if (!validChatCoordinates(lat, lng)) {
+        _notice(_tr('الموقع غير محفوظ. حدده في حسابك أولاً.', 'Location is not saved. Select it in your account first.'));
+        return;
+      }
+      // Snapshot the exact point once. The receiver only receives this snapshot
+      // if the sharer explicitly confirms, even if they move in the meantime.
+      final shareLat = lat!, shareLng = lng!;
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(_tr('إرسال الموقع', 'Share location')),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Icon(source == ChatShareLocation.home ? Icons.home_outlined :
+                    source == ChatShareLocation.work ? Icons.work_outline : Icons.my_location,
+                    color: Theme.of(dialogContext).colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.w700))),
+              ]),
+              const SizedBox(height: 8),
+              Text(_tr('سيُرسل الموقع الدقيق إلى ${widget.otherUserName} في هذه المحادثة.',
+                'The exact location will be shared with ${widget.otherUserName} in this chat.')),
+              const SizedBox(height: 8),
+              Text('${shareLat.toStringAsFixed(5)}, ${shareLng.toStringAsFixed(5)}',
+                textDirection: TextDirection.ltr),
+            ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(_tr('إلغاء', 'Cancel'))),
+            FilledButton(key: const Key('chat-confirm-location'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(_tr('تأكيد وإرسال', 'Confirm and send'))),
           ],
         ),
-      ),
-    );
+      );
+      if (approved != true || !mounted || !_isSameSignedInUser) return;
+      await _chatService.sendLocationMessage(
+        chatId: widget.chatId, senderId: widget.currentUserId,
+        senderName: widget.currentUserName, senderAvatar: widget.currentUserAvatar,
+        locationName: name, latitude: shareLat, longitude: shareLng,
+      );
+      _notice(_tr('تم إرسال الموقع.', 'Location sent.'));
+    } catch (_) {
+      if (mounted) _notice(_tr('تعذر تحديد أو إرسال الموقع. تحقق من الإذن والاتصال.',
+        'Could not locate or send your position. Check permission and connection.'));
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
   }
 
   @override
@@ -478,34 +518,18 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
 
         return Scaffold(
           appBar: AppBar(
-            centerTitle: true,
-            title: Text(
-              _chatHeaderTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            actions: [
-              if (widget.productImageUrl != null &&
-                  widget.productImageUrl!.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 12),
-                  child: InkWell(
-                    onTap: linkedListingDeleted ? null : _openLinkedListing,
-                    borderRadius: BorderRadius.circular(22),
-                    child: Opacity(
-                      opacity: linkedListingDeleted ? 0.55 : 1,
-                      child: CircleAvatar(
-                        radius: 18,
-                        backgroundImage: NetworkImage(widget.productImageUrl!),
-                        backgroundColor: Colors.transparent,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+            centerTitle: false,
+            title: Row(children: [
+              ClipOval(child: SizedBox(width: 36, height: 36,
+                child: _listingImage(widget.otherUserAvatar))),
+              const SizedBox(width: 8),
+              Expanded(child: Text(widget.otherUserName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w800))),
+            ]),
           ),
           body: Column(
             children: [
+              _linkedListingCard(linkedListingDeleted),
               if (linkedListingDeleted) _buildDeletedListingBanner(deleteAfter),
               Expanded(
                 child: StreamBuilder<List<ChatMessage>>(
@@ -531,6 +555,20 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                       return const Center(child: CircularProgressIndicator());
                     }
                     final messages = snapshot.data ?? [];
+                    // Reuse a number voluntarily shared by this account in this
+                    // same conversation. It is not saved to the profile unless
+                    // the user separately checks the save option.
+                    if (_sessionWhatsApp == null) {
+                      for (final message in messages) {
+                        if (message.senderId == widget.currentUserId &&
+                            RegExp(r'^https://wa\.me/\+?[1-9][0-9]{6,14}$').hasMatch(message.text.trim())) {
+                          final digits = message.text.trim().split('/').last.replaceFirst('+', '');
+                          _sessionWhatsApp = WhatsAppNumber.parse('+$digits');
+                          if (_sessionWhatsApp != null) break;
+                        }
+                      }
+                    }
+
                     if (messages.isEmpty) {
                       final l10n = AppLocalizations.of(context);
                       final isArabic =
@@ -571,42 +609,44 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(
-                        Icons.add_circle_outline,
-                        color: Colors.blue,
-                      ),
-                      tooltip: 'Mehr Optionen',
-                      onPressed: _showPlusMenu,
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: _messageController,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: (_) => _sendMessage(),
-                        decoration: InputDecoration(
-                          hintText: AppLocalizations.of(context)!.enterMessage,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: _sending
-                          ? const SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const Icon(Icons.send),
-                      onPressed: _sending ? null : _sendMessage,
-                    ),
-                  ],
-                ),
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+                child: Consumer<EnhancedAuthService>(builder: (_, auth, __) {
+                  return ChatQuickActions(
+                    homeAvailable: _savedLocations.home?.isValid == true,
+                    workAvailable: _savedLocations.work?.isValid == true,
+                    busy: _sharing || _sending || !_isSameSignedInUser,
+                    whatsappSaved: _savedWhatsApp != null || _sessionWhatsApp != null,
+                    onLocation: _sendLocation, onWhatsApp: _shareWhatsApp,
+                    onImage: () async {
+                      if (_sharing) return;
+                      setState(() => _sharing = true);
+                      try { await _pickAndSendImage(); }
+                      finally { if (mounted) setState(() => _sharing = false); }
+                    },
+                  );
+                }),
               ),
+              SafeArea(top: false, child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+                child: Row(children: [
+                  Expanded(child: TextField(
+                    controller: _messageController, textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendMessage(), maxLines: 3, minLines: 1,
+                    decoration: InputDecoration(
+                      hintText: AppLocalizations.of(context)!.enterMessage,
+                      filled: true, isDense: true,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+                    ),
+                  )),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    tooltip: _tr('إرسال', 'Send'),
+                    icon: _sending || _sharing ? const SizedBox(width: 22, height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send),
+                    onPressed: _sending || _sharing || !_isSameSignedInUser ? null : _sendMessage,
+                  ),
+                ]),
+              )),
             ],
           ),
         );

@@ -5,6 +5,8 @@ import 'package:cloud_functions/cloud_functions.dart';
 
 import '../../../../core/providers/firebase_provider.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/services/saved_location_store.dart';
+import '../../../../core/services/whatsapp_contact_store.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
@@ -17,6 +19,7 @@ import '../../../payment/presentation/pages/payment_methods_page.dart';
 import '../../../test/presentation/pages/firebase_test_page.dart';
 import '../../../chat/presentation/pages/chat_migration_page.dart';
 import '../../../wishlist/presentation/pages/wishlist_page.dart';
+import '../../../support/presentation/pages/contact_admin_page.dart';
 import 'edit_profile_page.dart';
 import 'edit_home_addresses_page.dart';
 import 'my_products_page.dart';
@@ -30,106 +33,253 @@ import '../../../../core/theme/loqta_colors.dart';
 import '../../../coins/pages/coin_wallet_page.dart';
 
 class AccountPage extends StatefulWidget {
-  const AccountPage({Key? key}) : super(key: key);
+  final bool active;
+  const AccountPage({Key? key, this.active = true}) : super(key: key);
 
   @override
   State<AccountPage> createState() => _AccountPageState();
 }
 
-class _AccountPageState extends State<AccountPage>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+class _AccountPageState extends State<AccountPage> {
+  String? _privateUid;
+  Future<SavedLocations>? _locationsFuture;
+  Future<SavedWhatsAppContact?>? _whatsAppFuture;
 
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+  bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  String _tr(String ar, String en) => _ar ? ar : en;
+
+  void _preparePrivateStatus(String? uid, {bool refresh = false}) {
+    if (!refresh && _privateUid == uid) return;
+    _privateUid = uid;
+    // Keep the futures stable across rebuilds. Never display the points or
+    // contact digits in the account overview, only their owner's saved state.
+    _locationsFuture = uid == null ? null : SavedLocationStore(uid).load();
+    _whatsAppFuture = uid == null ? null : WhatsAppContactStore(uid).load();
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
+  Future<void> _openPage(Widget page, {bool privateSetting = false}) async {
+    if (privateSetting && _privateUid == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('سجّل الدخول لإدارة بياناتك الخاصة.', 'Sign in to manage your private details.')),
+      ));
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+    if (mounted) setState(() => _preparePrivateStatus(_privateUid, refresh: true));
+  }
+
+  Widget _subpage(String title, Widget page) =>
+      Scaffold(appBar: CustomAppBar(title: title), body: page);
+
+  Widget _sectionTitle(String title, {String? note}) => Padding(
+    padding: const EdgeInsets.only(top: 6, bottom: 8),
+    child: Row(children: [
+      Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
+      if (note != null) Text(note, style: Theme.of(context).textTheme.bodySmall),
+    ]),
+  );
+
+  Widget _shortcut({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    Color? accent,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return ListTile(
+      key: key,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+      leading: Container(
+        width: 40, height: 40,
+        decoration: BoxDecoration(
+          color: (accent ?? colors.primary).withValues(alpha: .10),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, color: accent ?? colors.primary, size: 22),
+      ),
+      title: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+      subtitle: Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+      trailing: const Icon(Icons.chevron_right, size: 20),
+      onTap: onTap,
+    );
+  }
+
+  Widget _actionCard({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      key: key,
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.outlineVariant)),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14), onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 12),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 38, height: 38,
+              decoration: BoxDecoration(color: colors.primaryContainer, borderRadius: BorderRadius.circular(12)),
+              child: Icon(icon, color: colors.onPrimaryContainer, size: 22)),
+            const SizedBox(height: 7),
+            Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            Text(subtitle, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall,
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  String _locationStatus(AsyncSnapshot<SavedLocations> snapshot, int slot) {
+    if (_privateUid == null) return _tr('سجّل الدخول للحفظ', 'Sign in to save');
+    if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+      return _tr('جاري التحميل…', 'Loading…');
+    }
+    if (!snapshot.hasData) return _tr('إدارة النقطة المحفوظة', 'Manage saved pin');
+    final point = snapshot.data!.forSlot(slot);
+    if (point == null) return _tr('تحديد نقطة على الخريطة', 'Set a pin on the map');
+    return snapshot.data!.localOnly
+      ? _tr('محفوظ على هذا الجهاز', 'Saved on this device')
+      : _tr('نقطة محفوظة', 'Pin saved');
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final auth = context.watch<EnhancedAuthService>();
+    final uid = widget.active && auth.user != null && !auth.isGuest ? auth.user!.uid : null;
+    _preparePrivateStatus(uid);
+    final colors = Theme.of(context).colorScheme;
+    final sectionShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16), side: BorderSide(color: colors.outlineVariant));
 
     return Scaffold(
-      appBar: CustomAppBar(
-        title: l10n.account,
-        actions: [
-          IconButton(
-            icon: Icon(Icons.settings_outlined, color: LoqtaColors.orange),
-            onPressed: () {
-              _showSettingsModal(context, l10n);
-            },
-          ),
-        ],
-      ),
-      body: Column(
+      appBar: CustomAppBar(title: l10n.account, actions: [
+        IconButton(
+          key: const Key('account-settings'),
+          tooltip: l10n.settings,
+          icon: const Icon(Icons.settings_outlined, color: LoqtaColors.orange),
+          onPressed: () => _showSettingsModal(context, l10n),
+        ),
+      ]),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
         children: [
-          // Profile Section
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: _buildProfileSection(context, l10n),
-          ),
-          // Tabs
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: Container(
-              decoration: BoxDecoration(
-                color: LoqtaColors.orange.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(14),
+          _buildProfileSection(context, l10n),
+          const SizedBox(height: 12),
+          _sectionTitle(_tr('التواصل والمواقع', 'Contact and locations'),
+            note: _tr('بيانات خاصة', 'Private details')),
+          Card(
+            elevation: 0, margin: EdgeInsets.zero, shape: sectionShape,
+            child: Column(children: [
+              FutureBuilder<SavedWhatsAppContact?>(
+                future: _whatsAppFuture,
+                builder: (context, snapshot) {
+                  final contact = snapshot.data;
+                  final subtitle = uid == null ? _tr('سجّل الدخول للحفظ', 'Sign in to save')
+                    : snapshot.connectionState == ConnectionState.waiting ? _tr('جاري التحميل…', 'Loading…')
+                    : contact != null ? contact.localOnly
+                      ? _tr('محفوظ على هذا الجهاز', 'Saved on this device')
+                      : _tr('محفوظ في حسابك', 'Saved to your account')
+                    : snapshot.hasError ? _tr('إدارة رقمك الخاص', 'Manage private number')
+                    : _tr('إضافة أو تحديث رقمك الخاص', 'Add or update your private number');
+                  return _shortcut(
+                    key: const Key('account-whatsapp'), icon: Icons.chat_outlined,
+                    title: _tr('واتساب', 'WhatsApp'), subtitle: subtitle,
+                    accent: Colors.green.shade600,
+                    onTap: () => _openPage(const EditProfilePage(openWhatsApp: true), privateSetting: true),
+                  );
+                },
               ),
-              child: TabBar(
-                controller: _tabController,
-                dividerColor: Colors.transparent,
-                indicatorSize: TabBarIndicatorSize.tab,
-                indicator: BoxDecoration(
-                  color: LoqtaColors.orange,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.14),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                labelColor: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.black
-                    : Colors.white,
-                unselectedLabelColor:
-                    Theme.of(context).textTheme.bodyMedium?.color,
-                labelStyle: AppTextStyles.titleSmall.copyWith(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
-                unselectedLabelStyle: AppTextStyles.titleSmall.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                ),
-                tabs: [
-                  Tab(text: l10n.myProducts),
-                  Tab(text: l10n.myServices),
-                  Tab(text: l10n.savedItems),
-                ],
+              const Divider(height: 1),
+              FutureBuilder<SavedLocations>(
+                future: _locationsFuture,
+                builder: (context, snapshot) => Column(children: [
+                  _shortcut(
+                    key: const Key('account-home-location'), icon: Icons.home_outlined,
+                    title: _tr('موقع البيت', 'Home location'), subtitle: _locationStatus(snapshot, 1),
+                    onTap: () => _openPage(const EditHomeAddressesPage(initialSlot: 1), privateSetting: true),
+                  ),
+                  const Divider(height: 1),
+                  _shortcut(
+                    key: const Key('account-work-location'), icon: Icons.work_outline,
+                    title: _tr('موقع العمل', 'Work location'), subtitle: _locationStatus(snapshot, 2),
+                    onTap: () => _openPage(const EditHomeAddressesPage(initialSlot: 2), privateSetting: true),
+                  ),
+                ]),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 14),
+          _sectionTitle(_tr('نشاطي', 'My activity')),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: _actionCard(key: const Key('account-my-products'),
+              icon: Icons.shopping_bag_outlined, title: l10n.myProducts,
+              subtitle: _tr('إدارة', 'Manage'),
+              onTap: () => _openPage(_subpage(l10n.myProducts, const MyProductsPage())))),
+            const SizedBox(width: 7),
+            Expanded(child: _actionCard(key: const Key('account-my-services'),
+              icon: Icons.handyman_outlined, title: l10n.myServices,
+              subtitle: _tr('إدارة', 'Manage'),
+              onTap: () => _openPage(_subpage(l10n.myServices, const MyServicesPage())))),
+            const SizedBox(width: 7),
+            Expanded(child: _actionCard(key: const Key('account-saved-items'),
+              icon: Icons.favorite_border, title: l10n.savedItems,
+              subtitle: _tr('عرض', 'View'),
+              onTap: () => _openPage(_subpage(l10n.savedItems, const SavedItemsPage())))),
+          ]),
+          const SizedBox(height: 12),
+          Card(
+            elevation: 0, margin: EdgeInsets.zero, shape: sectionShape,
+            child: Consumer<CoinService>(builder: (context, coinSvc, _) =>
+              _shortcut(
+                key: const Key('account-coin-wallet'),
+                icon: Icons.toll, accent: LoqtaColors.orange,
+                title: _tr('محفظة العملات', 'Coin wallet'),
+                subtitle: '${coinSvc.coins} ${_tr('عملة', 'coins')}',
+                onTap: () => _openPage(const CoinWalletPage()),
               ),
             ),
           ),
-          // Tab Content
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
-              children: [
-                const MyProductsPage(),
-                const MyServicesPage(),
-                const SavedItemsPage(),
-              ],
+          const SizedBox(height: 12),
+          Card(
+            elevation: 0, margin: EdgeInsets.zero, shape: sectionShape,
+            child: _shortcut(
+              key: const Key('account-contact-admin'),
+              icon: Icons.support_agent,
+              title: _tr('تواصل مع الإدارة', 'Contact administration'),
+              subtitle: _tr('شكوى أو اقتراح أو طلب مساعدة', 'Complaint, suggestion or support'),
+              onTap: () => _openPage(const ContactAdminPage(), privateSetting: true),
             ),
           ),
+          const SizedBox(height: 6),
+          TextButton.icon(
+            onPressed: () => _showSettingsModal(context, l10n),
+            icon: const Icon(Icons.settings_outlined),
+            label: Text(l10n.settings),
+          ),
+          const SizedBox(height: 10),
+          const Divider(height: 1),
+          const SizedBox(height: 12),
+          Center(child: Text(
+            _tr('تطوير لگطة بواسطة VIT للحلول الرقمية والبرمجية', 'LOQTA developed by VIT Digital and Software Solutions'),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+          )),
+          const SizedBox(height: 4),
+          Center(child: Text(
+            '© ${DateTime.now().year} VIT · ${_tr('جميع الحقوق محفوظة', 'All rights reserved')}',
+            textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall,
+          )),
         ],
       ),
     );
@@ -263,8 +413,8 @@ class _AccountPageState extends State<AccountPage>
           _buildMenuItem(
             context: context,
             icon: Icons.home_outlined,
-            title: 'عناوين المنزل',
-            subtitle: 'إدارة عناوين المنزل للمشاركة في الدردشة',
+            title: 'المواقع المحفوظة',
+            subtitle: 'إدارة موقع المنزل والعمل للمشاركة في الدردشة',
             onTap: () {
               Navigator.push(
                 context,
@@ -283,189 +433,103 @@ class _AccountPageState extends State<AccountPage>
     return Consumer<FirebaseProvider>(
       builder: (context, firebaseProvider, child) {
         final user = firebaseProvider.user;
-        final currentUserId =
-            user?.uid ?? context.read<EnhancedAuthService>().user?.uid;
-        final displayName = user?.displayName ?? 'User';
-        final email = user?.email ?? 'No email';
-        final isArabic = Localizations.localeOf(context).languageCode == 'ar';
+        final auth = context.watch<EnhancedAuthService>();
+        final appUser = auth.appUser;
+        final uid = user?.uid ?? auth.user?.uid;
+        final displayName = user?.displayName ?? appUser?.name ?? _tr('مستخدم لگطة', 'LOQTA user');
+        final email = user?.email ?? appUser?.email ?? '';
+        final photo = user?.photoURL ?? appUser?.profileImageUrl;
+        final colors = Theme.of(context).colorScheme;
 
-        Widget buildCard({
-          required int followerCount,
-          required double ratingAvg,
-          required int ratingCount,
-        }) {
-          return Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Theme.of(context).colorScheme.outline),
-            ),
-            child: Column(
-              children: [
-                // Profile Picture
-                Container(
-                  width: 80,
-                  height: 80,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color:
-                        Theme.of(context).colorScheme.primary.withOpacity(0.1),
-                    border: Border.all(
-                        color: Theme.of(context).colorScheme.primary, width: 2),
-                  ),
-                  child: user?.photoURL != null
-                      ? ClipOval(
-                          child: (user!.photoURL!.startsWith('http://') ||
-                                  user.photoURL!.startsWith('https://'))
-                              ? Image.network(
-                                  user.photoURL!,
-                                  width: 80,
-                                  height: 80,
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.topCenter,
-                                  errorBuilder: (context, error, stackTrace) {
-                                    return Icon(
-                                      Icons.person,
-                                      size: 40,
-                                      color:
-                                          Theme.of(context).colorScheme.primary,
-                                    );
-                                  },
-                                )
-                              : user.photoURL!.startsWith('assets/')
-                                  ? Image.asset(
-                                      user.photoURL!,
-                                      width: 80,
-                                      height: 80,
-                                      fit: BoxFit.cover,
-                                      alignment: Alignment.topCenter,
-                                      errorBuilder:
-                                          (context, error, stackTrace) {
-                                        return Icon(
-                                          Icons.person,
-                                          size: 40,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        );
-                                      },
-                                    )
-                                  : Icon(
-                                          Icons.person,
-                                          size: 40,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        ),
-                        )
-                      : Icon(
-                          Icons.person,
-                          size: 40,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                ),
-
-                const SizedBox(height: 16),
-
-                // User Name
-                Text(
-                  displayName,
-                  style: AppTextStyles.titleLarge.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).textTheme.bodySmall?.color,
-                  ),
-                ),
-
-                const SizedBox(height: 4),
-
-                // User Email
-                Text(
-                  email,
-                  style: AppTextStyles.bodyMedium.copyWith(
-                    color: Theme.of(context).textTheme.bodySmall?.color,
-                  ),
-                ),
-
-                const SizedBox(height: 10),
-
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _buildStatBadge(
-                      context: context,
-                      icon: Icons.groups_2_outlined,
-                      label: isArabic ? 'متابع' : 'followers',
-                      value: '$followerCount',
-                    ),
-                    _buildStatBadge(
-                      context: context,
-                      icon: Icons.star,
-                      label: isArabic ? 'تقييم' : 'rating',
-                      value: ratingCount > 0
-                          ? '${ratingAvg.toStringAsFixed(1)} ($ratingCount)'
-                          : (isArabic ? 'جديد' : 'new'),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 16),
-
-                // Edit Profile Button
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const EditProfilePage(),
-                        ),
-                      );
-                    },
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(
-                          color: Theme.of(context).colorScheme.primary),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    child: Text(
-                      l10n.editProfile,
-                      style: AppTextStyles.bodyMedium.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
+        Widget placeholder() => Icon(Icons.person_outline, size: 34, color: colors.primary);
+        Widget photoWidget() {
+          if (photo == null || photo.isEmpty) return placeholder();
+          if (photo.startsWith('http://') || photo.startsWith('https://')) {
+            return Image.network(photo, fit: BoxFit.cover, alignment: Alignment.topCenter,
+                errorBuilder: (_, __, ___) => placeholder());
+          }
+          if (photo.startsWith('assets/')) {
+            return Image.asset(photo, fit: BoxFit.cover, alignment: Alignment.topCenter,
+                errorBuilder: (_, __, ___) => placeholder());
+          }
+          return placeholder();
         }
 
-        if (currentUserId == null) {
-          return buildCard(followerCount: 0, ratingAvg: 0, ratingCount: 0);
-        }
+        Widget buildCard({required int followerCount, required double ratingAvg,
+          required int ratingCount}) => Card(
+          elevation: 0, margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18),
+            side: BorderSide(color: colors.outlineVariant)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(children: [
+              Row(children: [
+                Semantics(
+                  button: true, label: _tr('تغيير الصورة الشخصية', 'Change profile picture'),
+                  child: InkWell(
+                    key: const Key('account-edit-avatar'),
+                    borderRadius: BorderRadius.circular(50),
+                    onTap: () => _openPage(const EditProfilePage(openAvatar: true), privateSetting: true),
+                    child: Stack(clipBehavior: Clip.none, children: [
+                      Container(
+                        width: 74, height: 74,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle, color: colors.primaryContainer,
+                          border: Border.all(color: colors.outlineVariant, width: 2),
+                        ),
+                        child: ClipOval(child: photoWidget()),
+                      ),
+                      PositionedDirectional(
+                        bottom: -1, end: -3,
+                        child: Container(width: 25, height: 25,
+                          decoration: BoxDecoration(shape: BoxShape.circle,
+                            color: LoqtaColors.orange, border: Border.all(color: colors.surface, width: 2)),
+                          child: const Icon(Icons.edit, size: 14, color: Colors.white)),
+                      ),
+                    ]),
+                  ),
+                ),
+                const SizedBox(width: 15),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(displayName, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+                  if (email.isNotEmpty)
+                    Text(email, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall),
+                  TextButton.icon(
+                    key: const Key('account-edit-profile'),
+                    onPressed: () => _openPage(const EditProfilePage(), privateSetting: true),
+                    icon: const Icon(Icons.edit_outlined, size: 15),
+                    label: Text(l10n.editProfile, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 40), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                  ),
+                ])),
+              ]),
+              const Divider(height: 20),
+              Wrap(alignment: WrapAlignment.center, spacing: 7, runSpacing: 7, children: [
+                _buildStatBadge(context: context, icon: Icons.groups_2_outlined,
+                  label: _tr('متابع', 'followers'), value: '$followerCount'),
+                _buildStatBadge(context: context, icon: Icons.star_outline,
+                  label: _tr('تقييم', 'rating'),
+                  value: ratingCount > 0 ? '${ratingAvg.toStringAsFixed(1)} ($ratingCount)' : _tr('جديد', 'new')),
+                Consumer<CoinService>(builder: (context, coinSvc, _) => _buildStatBadge(
+                  context: context, icon: Icons.toll,
+                  label: _tr('عملة', 'coins'), value: '${coinSvc.coins}')),
+              ]),
+            ]),
+          ),
+        );
 
+        if (uid == null) return buildCard(followerCount: 0, ratingAvg: 0, ratingCount: 0);
         return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('users')
-              .doc(currentUserId)
-              .snapshots(),
+          stream: FirebaseFirestore.instance.collection('users').doc(uid).snapshots(),
           builder: (context, snapshot) {
             final data = snapshot.data?.data() ?? const <String, dynamic>{};
-            final followerCount = (data['followerCount'] as num?)?.toInt() ?? 0;
-            final ratingAvg =
-                (data['sellerRatingAvg'] as num?)?.toDouble() ?? 0;
-            final ratingCount =
-                (data['sellerRatingCount'] as num?)?.toInt() ?? 0;
-
             return buildCard(
-              followerCount: followerCount,
-              ratingAvg: ratingAvg,
-              ratingCount: ratingCount,
+              followerCount: (data['followerCount'] as num?)?.toInt() ?? 0,
+              ratingAvg: (data['sellerRatingAvg'] as num?)?.toDouble() ?? 0,
+              ratingCount: (data['sellerRatingCount'] as num?)?.toInt() ?? 0,
             );
           },
         );
@@ -653,7 +717,7 @@ class _AccountPageState extends State<AccountPage>
                             color: Theme.of(context).colorScheme.primary,
                           ),
                           title: Text(
-                            'عناوين المنزل',
+                            'المواقع المحفوظة',
                             style: AppTextStyles.bodyLarge.copyWith(
                               fontWeight: FontWeight.w500,
                               color:
@@ -661,7 +725,7 @@ class _AccountPageState extends State<AccountPage>
                             ),
                           ),
                           subtitle: Text(
-                            'إدارة عناوين المنزل',
+                            'إدارة موقع المنزل والعمل',
                             style: AppTextStyles.bodyMedium.copyWith(
                               color:
                                   Theme.of(context).textTheme.bodySmall?.color,

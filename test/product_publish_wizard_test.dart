@@ -132,7 +132,8 @@ void main() {
     expect(products.payload?['name'],'Edited synthetic product');
     expect((products.payload?['images'] as List).length,2);
     expect(products.payload?['source'],'home1');
-    expect(products.payload?['lat'],33.3152);
+    expect(products.payload?['lat'],33.3);
+    expect(products.payload?['lng'],44.35);
     expect(products.payload?['sellerId'],'synthetic-owner');
     products.waiting.complete(true); await tester.pumpAndSettle();
     expect(products.refreshes,1); expect(coins.rewards,1);

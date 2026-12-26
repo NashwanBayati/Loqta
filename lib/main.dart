@@ -325,6 +325,8 @@ class _LoqtaAppState extends State<LoqtaApp> {
           productId: data['product_id']?.toString(),
           productTitle: data['product_title']?.toString(),
           productImageUrl: data['product_image_url']?.toString(),
+          supportCategory: data['chat_type'] == 'support' ? data['support_category']?.toString() : null,
+          supportSubject: data['chat_type'] == 'support' ? data['support_subject']?.toString() : null,
         ),
       ),
     );

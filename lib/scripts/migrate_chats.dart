@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 /// Migration script to update existing chat documents with new fields
 /// Run this once to add participant_ids, unread_count, and product_id to old chats
@@ -9,14 +10,20 @@ Future<void> migrateChats() async {
   print('[MIGRATION] Starting chat migration...');
 
   try {
-    // Get all chat documents
-    final snapshot = await chatsCollection.get();
-    print('[MIGRATION] Found ${snapshot.docs.length} chats to migrate');
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw StateError('Sign in before migrating chats.');
+    final results = await Future.wait([
+      chatsCollection.where('participant_ids', arrayContains: uid).get(),
+      chatsCollection.where('participant_id_1', isEqualTo: uid).get(),
+      chatsCollection.where('participant_id_2', isEqualTo: uid).get(),
+    ]);
+    final docs = {for (final r in results) for (final doc in r.docs) doc.id: doc}.values;
+    print('[MIGRATION] Found ${docs.length} chats to migrate');
 
     int updatedCount = 0;
     int skippedCount = 0;
 
-    for (var doc in snapshot.docs) {
+    for (var doc in docs) {
       final data = doc.data();
       final updates = <String, dynamic>{};
 

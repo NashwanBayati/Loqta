@@ -1,0 +1,1 @@
+Country selection and validation metadata in lib/core/utils/whatsapp_regions.dart uses the public libphonenumber data (via phonenumbers 9.0.46, Apache-2.0) and country display names from Unicode CLDR (via Babel 2.19.0, BSD license with included data attribution). The app only normalizes and checks the number format; it does not verify active WhatsApp registration.

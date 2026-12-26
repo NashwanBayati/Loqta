@@ -7,6 +7,8 @@ import 'dart:typed_data';
 
 import '../../../../core/services/product_service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/services/saved_location_store.dart';
+import '../../../../core/utils/public_listing_location.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/services/coin_service.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -197,12 +199,19 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
     });
     double? latitude, longitude;
     try {
-      if (source == 'home1') {
-        latitude = authService.appUser?.homeAddress1Lat;
-        longitude = authService.appUser?.homeAddress1Lng;
-      } else if (source == 'home2') {
-        latitude = authService.appUser?.homeAddress2Lat;
-        longitude = authService.appUser?.homeAddress2Lng;
+      if (source == 'home1' || source == 'home2') {
+        SavedLocation? selected;
+        try {
+          final uid = authService.user?.uid;
+          if (uid != null) {
+            final saved = await SavedLocationStore(uid).load();
+            selected = source == 'home1' ? saved.home : saved.work;
+          }
+        } catch (_) {}
+        latitude = selected?.latitude ?? (source == 'home1'
+          ? authService.appUser?.homeAddress1Lat : authService.appUser?.homeAddress2Lat);
+        longitude = selected?.longitude ?? (source == 'home1'
+          ? authService.appUser?.homeAddress1Lng : authService.appUser?.homeAddress2Lng);
       } else if (source == 'current') {
         if (!await Geolocator.isLocationServiceEnabled()) {
           if (mounted && request == _locationRequest) _notify(_tr('يرجى تفعيل خدمة الموقع', 'Please enable location services'));
@@ -299,6 +308,8 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
       // fields are not attached invisibly to the newly selected category.
       final brand = _category == 'houses' || _category == 'clothes' ? '' : _brandController.text.trim();
       final color = _category == 'houses' ? '' : _colorController.text.trim();
+      final publicLat = approximatePublicCoordinate(_listingLat, latitude: true);
+      final publicLng = approximatePublicCoordinate(_listingLng, latitude: false);
       final attributes = <String, dynamic>{
         'city': _selectedCity,
         'brand': brand,
@@ -306,8 +317,8 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
         'listingMode': _listingMode,
         'deliveryMode': _deliveryMode,
         'locationSource': _locationSource,
-        'locationLat': _listingLat,
-        'locationLng': _listingLng,
+        'locationLat': publicLat,
+        'locationLng': publicLng,
       };
 
       if (_deliveryMode == 'delivery_available') {
@@ -351,8 +362,8 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
         sellerAvatar: authService.appUser?.profileImageUrl ?? '',
         city: _selectedCity,
         locationSource: _locationSource,
-        locationLat: _listingLat,
-        locationLng: _listingLng,
+        locationLat: publicLat,
+        locationLng: publicLng,
         brand: brand,
         colors: color.isNotEmpty
             ? <String>[color]
@@ -603,7 +614,7 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
       PublishReviewRow(label: _tr('المدينة', 'City'), value: _cities[_selectedCity] ?? _selectedCity),
       PublishReviewRow(label: _tr('مصدر الموقع', 'Location source'), value: _locationLabel),
       PublishReviewRow(label: _tr('الموقع', 'Location'), value: validProductPublishLocation(_listingLat, _listingLng)
-        ? _tr('تم التحقق', 'Verified') : _tr('يحتاج التحقق', 'Needs verification')),
+        ? _tr('موقع تقريبي للعامة', 'Approximate public location') : _tr('يحتاج التحقق', 'Needs verification')),
     ])),
   ]);
 

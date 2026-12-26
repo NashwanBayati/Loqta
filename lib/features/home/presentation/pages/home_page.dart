@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/models/product.dart';
 import '../../../../core/models/service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/services/saved_location_store.dart';
 import '../../../../core/services/product_service.dart';
 import '../../../../core/services/product_cleanup_service.dart';
 import '../../../../core/services/discover_ranking_service.dart';
@@ -78,6 +79,9 @@ class _HomePageState extends State<HomePage>
   String? _cityFilter;
   DiscoverShortcut _shortcut = DiscoverShortcut.all;
   bool _nearbySort = false;
+  SavedLocation? _privateViewerPoint;
+  String? _privateViewerUid;
+  int _privateViewerRequest = 0;
   List<Service> _discoverServices = const [];
   bool _showDiscoverAdBanner = true;
 
@@ -102,7 +106,7 @@ class _HomePageState extends State<HomePage>
           _buildGewinnePage(context),
           const SizedBox.shrink(),
           const ChatListPage(),
-          const AccountPage(),
+          AccountPage(active: _currentIndex == 4),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -118,6 +122,7 @@ class _HomePageState extends State<HomePage>
           setState(() {
             _currentIndex = index;
           });
+          if (index == 0) _refreshPrivateViewerPoint();
           _syncWeeklyStayTimer();
         },
         destinations: [
@@ -407,10 +412,28 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  Future<void> _refreshPrivateViewerPoint() async {
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    final request = ++_privateViewerRequest;
+    if (uid == null || auth.isGuest) return;
+    try {
+      final result = await SavedLocationStore(uid).load();
+      if (!mounted || request != _privateViewerRequest ||
+          context.read<EnhancedAuthService>().user?.uid != uid) return;
+      setState(() {
+        _privateViewerUid = uid;
+        _privateViewerPoint = result.home ?? result.work;
+      });
+    } catch (_) {}
+  }
+
   Widget _buildDiscoverPage(BuildContext context, AppLocalizations l10n) {
     final currentUserId = context.read<EnhancedAuthService>().user?.uid;
     final appUser = context.watch<EnhancedAuthService>().appUser;
-    final location = DiscoverLocation.valid(
+    final ownPoint = _privateViewerUid == currentUserId ? _privateViewerPoint : null;
+    final location = DiscoverLocation.valid(ownPoint?.latitude, ownPoint?.longitude) ??
+    DiscoverLocation.valid(
       appUser?.homeAddress1Lat, appUser?.homeAddress1Lng,
     ) ?? DiscoverLocation.valid(appUser?.homeAddress2Lat, appUser?.homeAddress2Lng);
     // A manually selected city takes precedence over a possibly distant saved address.
@@ -1266,6 +1289,9 @@ class _HomePageState extends State<HomePage>
     _scrollController = ScrollController();
     _itemsToShow = ValueNotifier(24);
     HomePage.switchTab.addListener(_onSwitchTab);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshPrivateViewerPoint();
+    });
     // Load data after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadData();
