@@ -1,0 +1,25 @@
+name: Build LOQTA isolated Flutter review
+on:
+  push:
+    branches: ['nono/loqta-interactive-review-20261226']
+permissions: {contents: read}
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: {channel: stable}
+      - run: flutter pub get
+      - run: flutter analyze review/main.dart --no-fatal-warnings --no-fatal-infos
+      - run: flutter build web --release --target review/main.dart --base-href /app/ --no-wasm-dry-run
+      - name: Confirm exact splash and build
+        run: |
+          cmp assets/StartLOQTA.jpeg build/web/assets/assets/StartLOQTA.jpeg
+          test -s build/web/main.dart.js
+          grep -q '<base href="/app/">' build/web/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: loqta-flutter-review
+          path: build/web/
+          retention-days: 7
