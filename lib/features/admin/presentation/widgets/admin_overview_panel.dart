@@ -14,16 +14,11 @@ class AdminOverviewPanel extends StatefulWidget {
   const AdminOverviewPanel({
     super.key,
     required this.load,
-    required this.onManage,
-    required this.onAds,
-    required this.onSupport,
     required this.onOpenListing,
     required this.editorialAction,
   });
 
   final Future<AdminOverviewData> Function() load;
-  final void Function(AdminMetric) onManage;
-  final VoidCallback onAds, onSupport;
   final void Function(AdminRecentListing) onOpenListing;
   final Widget Function(AdminRecentListing) editorialAction;
 
@@ -129,11 +124,7 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
                   ),
                 const SizedBox(height: 6),
                 LayoutBuilder(builder: (context, constraints) {
-                  final columns = constraints.maxWidth >= 720
-                      ? 4
-                      : constraints.maxWidth < 300
-                          ? 1
-                          : 2;
+                  final columns = constraints.maxWidth < 300 ? 1 : 2;
                   final width =
                       (constraints.maxWidth - 10 * (columns - 1)) / columns;
                   return Wrap(spacing: 10, runSpacing: 10, children: [
@@ -148,10 +139,6 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
                         data == null
                             ? 'منتجات وخدمات'
                             : '${data.products} منتج · ${data.services} خدمة'),
-                    _metric(width, 'منتجات جديدة', data?.products,
-                        Icons.inventory_2_outlined, _teal, 'حسب تاريخ النشر'),
-                    _metric(width, 'خدمات جديدة', data?.services,
-                        Icons.work_outline, _orange, 'حسب تاريخ النشر'),
                   ]);
                 }),
                 const SizedBox(height: 12),
@@ -181,25 +168,6 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
                       _listing(data.recent[i]),
                     ],
                   ])),
-                const SizedBox(height: 18),
-                const _Heading('إدارة سريعة'),
-                const SizedBox(height: 8),
-                _quick(
-                    'المستخدمون',
-                    'بحث وتعديل وإدارة الحسابات',
-                    Icons.people_outline,
-                    () => widget.onManage(AdminMetric.users)),
-                _quick(
-                    'المنتجات',
-                    'عرض المنتجات وإدارتها',
-                    Icons.inventory_2_outlined,
-                    () => widget.onManage(AdminMetric.products)),
-                _quick('الخدمات', 'عرض الخدمات وإدارتها', Icons.work_outline,
-                    () => widget.onManage(AdminMetric.services)),
-                _quick('الإعلانات', 'إضافة وترتيب وتفعيل الإعلانات',
-                    Icons.campaign_outlined, widget.onAds),
-                _quick('استقبال طلبات الدعم', 'إعداد وصول الطلبات إلى الرسائل',
-                    Icons.support_agent, widget.onSupport),
                 const SizedBox(height: 10),
                 const Text(
                     'للترشيحات: افتح المنشور أو استخدم زر النجوم بجانب أحدث المنشورات لتحديد مدّة عرضه.',
@@ -337,26 +305,6 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
       onTap: () => widget.onOpenListing(item),
     );
   }
-
-  Widget _quick(
-          String title, String subtitle, IconData icon, VoidCallback action) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: _card(ListTile(
-          leading: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                  color: _teal.withOpacity(.10),
-                  borderRadius: BorderRadius.circular(12)),
-              child: Icon(icon, color: _teal)),
-          title: Text(title,
-              style: const TextStyle(fontWeight: FontWeight.w800, color: _ink)),
-          subtitle: Text(subtitle,
-              style: const TextStyle(color: _muted, fontSize: 12)),
-          trailing: const Icon(Icons.chevron_left, color: _muted),
-          onTap: action,
-        )),
-      );
 }
 
 class _Heading extends StatelessWidget {

@@ -26,9 +26,7 @@ AdminOverviewData fixture() {
 
 Widget shell(
   Future<AdminOverviewData> Function() load, {
-  void Function(AdminMetric)? onManage,
   void Function(AdminRecentListing)? onListing,
-  VoidCallback? onAds,
 }) =>
     MaterialApp(
       home: Directionality(
@@ -36,9 +34,6 @@ Widget shell(
         child: Scaffold(
           body: AdminOverviewPanel(
             load: load,
-            onManage: onManage ?? (_) {},
-            onAds: onAds ?? () {},
-            onSupport: () {},
             onOpenListing: onListing ?? (_) {},
             editorialAction: (_) => const Icon(Icons.auto_awesome_outlined),
           ),
@@ -89,20 +84,15 @@ void main() {
             AdminMetric.services, 's', {'postedAt': '2026-12-26'}),
         isNull);
   });
-  testWidgets(
-      'dashboard renders genuine data on phone and opens recent listing and shortcuts',
+  testWidgets('dashboard renders two summary cards and opens a recent listing',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     AdminRecentListing? selected;
-    AdminMetric? managed;
-    bool ads = false;
-    await tester.pumpWidget(shell(() async => fixture(),
-        onListing: (item) => selected = item,
-        onManage: (item) => managed = item,
-        onAds: () => ads = true));
+    await tester.pumpWidget(
+        shell(() async => fixture(), onListing: (item) => selected = item));
     await tester.pumpAndSettle();
     expect(find.text('28'), findsOneWidget);
     expect(find.text('35'), findsOneWidget);
@@ -110,12 +100,10 @@ void main() {
     await tester.scrollUntilVisible(find.text('منتج تجريبي'), 200);
     await tester.tap(find.text('منتج تجريبي'));
     expect(selected?.id, 'p1');
-    await tester.scrollUntilVisible(find.text('المستخدمون'), 200);
-    await tester.tap(find.text('المستخدمون'));
-    expect(managed, AdminMetric.users);
-    await tester.scrollUntilVisible(find.text('الإعلانات'), 180);
-    await tester.tap(find.text('الإعلانات'));
-    expect(ads, isTrue);
+    expect(find.text('إدارة سريعة'), findsNothing);
+    expect(find.text('منتجات جديدة'), findsNothing);
+    expect(find.text('خدمات جديدة'), findsNothing);
+    expect(find.text('21 منتج · 14 خدمة'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets(
@@ -129,7 +117,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('تعذر تحميل الإحصائيات'), findsOneWidget);
     expect(find.text('0'), findsNothing);
-    expect(find.text('—'), findsNWidgets(4));
+    expect(find.text('—'), findsNWidgets(2));
     await tester.tap(find.text('أعد المحاولة'));
     await tester.pumpAndSettle();
     expect(find.text('35'), findsOneWidget);

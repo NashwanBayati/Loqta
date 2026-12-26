@@ -22,6 +22,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.38.10'
       - run: flutter pub get
       - name: Confirm runtime package and version
         run: |
@@ -41,6 +42,39 @@ jobs:
               assert 'base/manifest/AndroidManifest.xml' in z.namelist()
               assert not any(n.upper().startswith('META-INF/') and n.upper().endswith(('.RSA','.DSA','.EC','.SF')) for n in z.namelist()), 'Unexpected signing; candidate must remain unsigned in CI'
           PY
+      - name: Inspect packaged version, target SDK and 16 KB support
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle=build/app/outputs/bundle/release/app-release.aab
+          curl --fail --location --retry 3 'https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar' -o /tmp/bundletool.jar
+          java -jar /tmp/bundletool.jar dump manifest --bundle="$bundle" --module=base > /tmp/loqta-bundle-manifest.xml
+          java -jar /tmp/bundletool.jar dump config --bundle="$bundle" > /tmp/loqta-bundle-config.txt
+          grep -q 'PAGE_ALIGNMENT_16K' /tmp/loqta-bundle-config.txt
+          python - "$bundle" <<'PYTHON'
+          import sys, re, zipfile, subprocess, tempfile
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          ns = '{http://schemas.android.com/apk/res/android}'
+          manifest = ET.parse('/tmp/loqta-bundle-manifest.xml').getroot()
+          assert manifest.attrib['package'] == 'com.loqta.nba_markt'
+          name, code = re.search(r'^version:\s*([^+]+)\+(\d+)', Path('pubspec.yaml').read_text(), re.M).groups()
+          assert manifest.attrib[ns+'versionName'] == name
+          assert manifest.attrib[ns+'versionCode'] == code
+          target = int(manifest.find('uses-sdk').attrib[ns+'targetSdkVersion'])
+          assert target >= 36, f'Target SDK {target} is below 36'
+          print(f'Package {manifest.attrib["package"]}; version {name} ({code}); target API {target}')
+          with zipfile.ZipFile(sys.argv[1]) as z, tempfile.TemporaryDirectory() as work:
+              libs = [n for n in z.namelist() if re.search(r'/lib/(arm64-v8a|x86_64)/[^/]+\.so$', n)]
+              assert libs, 'No 64-bit libraries found in Android app bundle'
+              for i, member in enumerate(libs):
+                  path = Path(work)/f'{i}.so'
+                  path.write_bytes(z.read(member))
+                  headers = subprocess.check_output(['readelf', '-lW', str(path)], text=True)
+                  alignments = [int(line.split()[-1], 16) for line in headers.splitlines() if line.strip().startswith('LOAD ')]
+                  assert alignments and min(alignments) >= 0x4000, f'16 KB ELF alignment failed: {member}'
+              print(f'16 KB ELF alignment verified for {len(libs)} 64-bit libraries')
+          PYTHON
       - uses: actions/upload-artifact@v4
         with:
           name: LOQTA-android-unsigned-release-candidate
