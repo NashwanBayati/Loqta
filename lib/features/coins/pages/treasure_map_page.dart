@@ -5,12 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/services/coin_service.dart';
+import '../widgets/treasure_island_widgets.dart';
 
 /// ألوان اللوجو فقط
 const Color _kOrange = Color(0xFFF97316);
-const Color _kCyan = Color(0xFF6EC6D9);
-const Color _kDark = Color(0xFF101418);
-const Color _kDarkCard = Color(0xFF1B2129);
+const Color _kTeal = Color(0xFF0C6476);
 
 class _Station {
   final String id;
@@ -48,13 +47,31 @@ class _Progress {
   final Set<String> claimed;
   final Map<String, bool> done;
   final Map<String, String> detail;
-  const _Progress(this.coins, this.claimed, this.done, this.detail);
+  final Set<String> completedDayKeys;
+  final bool completionBonusAwarded;
+  const _Progress(this.coins, this.claimed, this.done, this.detail,
+      this.completedDayKeys, this.completionBonusAwarded);
+  WeeklyStayPlanState get weeklyPlan {
+    final today = DateTime.now();
+    final key = '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    return WeeklyStayPlanState(completedDays: math.min(7, completedDayKeys.length),
+      claimedToday: completedDayKeys.contains(key), completionBonusAwarded: completionBonusAwarded);
+  }
 }
 
 /// خانة «اربح»: خريطة كنز بمهام حقيقية من بيانات المستخدم في Firebase.
 class TreasureMapPage extends StatefulWidget {
   final String userId;
-  const TreasureMapPage({super.key, required this.userId});
+  final bool active;
+  final Duration weeklyElapsed, weeklyTarget;
+  final bool weeklyClaiming, weeklyTimerReady;
+  final Future<void> Function(WeeklyStayPlanState)? onWeeklyClaim;
+  final ValueChanged<String>? onTaskNavigate;
+  const TreasureMapPage({super.key, required this.userId,
+    this.active = true, this.weeklyElapsed = Duration.zero,
+    this.weeklyTarget = const Duration(minutes: 5),
+    this.weeklyClaiming = false, this.weeklyTimerReady = false,
+    this.onWeeklyClaim, this.onTaskNavigate});
 
   @override
   State<TreasureMapPage> createState() => _TreasureMapPageState();
@@ -63,11 +80,35 @@ class TreasureMapPage extends StatefulWidget {
 class _TreasureMapPageState extends State<TreasureMapPage> {
   late Future<_Progress> _future;
   String? _claimingId;
+  String? _selectedId;
+  final _weeklyKey = GlobalKey();
+  bool _weeklyReloading = false;
+  bool _isRefreshing = false;
+  int _revision = 0;
+  bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  String _tr(String a, String e) => _ar ? a : e;
 
   @override
   void initState() {
     super.initState();
     _future = _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant TreasureMapPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.active && widget.active && _claimingId == null) {
+      _revision++;
+      _future = _load();
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (!mounted || _claimingId != null || _weeklyReloading) return;
+    _revision++;
+    final next = _load();
+    setState(() => _future = next);
+    try { await next; } catch (_) { /* FutureBuilder displays retry. */ }
   }
 
   Future<_Progress> _load() async {
@@ -99,8 +140,9 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
     final name = (user['name'] as String?)?.trim() ?? '';
     final weeklyPlan =
         Map<String, dynamic>.from(user['weeklyStayPlan'] as Map? ?? {});
-    final weeklyDays =
-        (weeklyPlan['completedDayKeys'] as List? ?? const []).length;
+    final weeklyKeys = (weeklyPlan['completedDayKeys'] as List? ?? const [])
+        .whereType<String>().toSet();
+    final weeklyDays = weeklyKeys.length;
     final treasure =
         Map<String, dynamic>.from(user['treasureMap'] as Map? ?? {});
     final claimed = (treasure['claimedStations'] as List? ?? const [])
@@ -131,36 +173,31 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
         'five_favorites': '$favorites/5',
         'weekly_three': '$weeklyDays/3',
       },
+      weeklyKeys, weeklyPlan['completionBonusAwarded'] == true,
     );
   }
 
   _Progress? _progress;
 
   Future<void> _claim(_Station station) async {
-    if (_claimingId != null || _progress == null) return;
+    if (_claimingId != null || widget.weeklyClaiming || _weeklyReloading || _isRefreshing || _progress == null) return;
     final before = _progress!;
-    if (before.claimed.contains(station.id)) return;
-    // تحديث متفائل فوري: المحطة «مستلمة» والرصيد يزيد ورسالة النجاح
-    // تظهر مباشرة، دون انتظار اكتمال الـtransaction على الويب.
+    if (before.claimed.contains(station.id) || before.done[station.id] != true) return;
+    // تحديث متفائل فوري مع تأكيد النجاح فقط بعد اكتمال المعاملة.
+    // يمنع الزر إعادة الاستلام أثناء الطلب.
     // منع التكرار يبقى خادمياً بـclaimedStations في CoinService.
+    final revision = ++_revision;
     final optimistic = _Progress(
       before.coins + station.coins,
       {...before.claimed, station.id},
       before.done,
-      before.detail,
+      before.detail, before.completedDayKeys, before.completionBonusAwarded,
     );
     setState(() {
       _claimingId = station.id;
       _progress = optimistic;
       _future = Future.value(optimistic);
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            'مبروك! +${station.coins} كوين من محطة «${station.title}» 🎉'),
-        backgroundColor: _kOrange,
-      ),
-    );
     // الكتابة بالخلفية؛ الواجهة لا تنتظرها.
     var ok = false;
     try {
@@ -181,7 +218,7 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
           p.coins - station.coins,
           {...p.claimed}..remove(station.id),
           p.done,
-          p.detail,
+          p.detail, p.completedDayKeys, p.completionBonusAwarded,
         );
         _future = Future.value(_progress);
       });
@@ -193,9 +230,13 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
       );
       return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(_tr('تم استلام مكافأة المحطة', 'Station reward claimed')),
+      backgroundColor: _kTeal,
+    ));
     // مزامنة صامتة بالخلفية دون حجب الواجهة أو إعادة تحميل الصفحة
     _load().then((fresh) {
-      if (!mounted) return;
+      if (!mounted || _claimingId != null || _weeklyReloading || revision != _revision) return;
       setState(() {
         _progress = fresh;
         _future = Future.value(fresh);
@@ -203,408 +244,241 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
     }).catchError((_) {});
   }
 
+  IslandStationView _view(_Station station, _Progress progress) =>
+    IslandStationView(id: station.id, title: station.title, task: station.task,
+      coins: station.coins, icon: station.icon,
+      status: progress.claimed.contains(station.id) ? IslandStationStatus.claimed
+        : progress.done[station.id] == true ? IslandStationStatus.ready : IslandStationStatus.incomplete);
+
+  _Station _next(_Progress p) {
+    // Surface any eligible reward first, then the first unfinished station.
+    // The map never requires artificial sequential unlocking.
+    return _kStations.firstWhere(
+      (s) => !p.claimed.contains(s.id) && p.done[s.id] == true,
+      orElse: () => _kStations.firstWhere((s) => !p.claimed.contains(s.id),
+        orElse: () => _kStations.last),
+    );
+  }
+
+  Future<void> _claimWeekly(_Progress p) async {
+    final action = widget.onWeeklyClaim;
+    if (action == null || widget.weeklyClaiming || _weeklyReloading || _isRefreshing ||
+        _claimingId != null || !widget.weeklyTimerReady ||
+        widget.weeklyElapsed < widget.weeklyTarget || p.weeklyPlan.claimedToday ||
+        p.weeklyPlan.isCompleted) return;
+    _revision++;
+    setState(() => _weeklyReloading = true);
+    try {
+      await action(p.weeklyPlan);
+      if (!mounted) return;
+      final fresh = await _load();
+      if (!mounted) return;
+      setState(() {
+        _progress = fresh;
+        _future = Future.value(fresh);
+      });
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('تعذر تحديث التقدم، اسحب للتحديث', 'Could not refresh progress, pull to retry'))));
+    } finally { if (mounted) setState(() => _weeklyReloading = false); }
+  }
+
+  void _startTask(_Station station) {
+    if (station.id == 'weekly_three') {
+      final anchor = _weeklyKey.currentContext;
+      if (anchor != null) Scrollable.ensureVisible(anchor,
+        duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    } else if (station.id == 'treasure') {
+      // The quest list explains all the actual requirements.
+      return;
+    } else {
+      widget.onTaskNavigate?.call(station.id);
+    }
+  }
+
+  Future<void> _showStation(IslandStationView view, _Progress progress) async {
+    final station = _kStations.firstWhere((s) => s.id == view.id);
+    setState(() => _selectedId = station.id);
+    final number = _kStations.indexOf(station) + 1;
+    final detail = progress.detail[station.id];
+    final result = await showModalBottomSheet<String>(
+      context: context, showDragHandle: true, isScrollControlled: true,
+      builder: (context) => SafeArea(child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 22),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Icon(station.icon, color: _kOrange, size: 48),
+          const SizedBox(height: 8),
+          Text('$number. ${station.title}', textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900)),
+          Text(station.task, textAlign: TextAlign.center),
+          if (detail != null) Text(detail, textAlign: TextAlign.center),
+          const SizedBox(height: 10),
+          Text('${station.coins} ${_tr('كوين','coins')}', textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(color: _kOrange, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 10),
+          if (view.status == IslandStationStatus.claimed)
+            Text(_tr('مكافأة مستلمة، أحسنت!', 'Reward already claimed!'), textAlign: TextAlign.center)
+          else if (view.status == IslandStationStatus.ready)
+            FilledButton(onPressed: _claimingId != null || widget.weeklyClaiming || _weeklyReloading || _isRefreshing
+              ? null : () => Navigator.pop(context, 'claim'),
+              style: FilledButton.styleFrom(backgroundColor: _kOrange, foregroundColor: const Color(0xFF22160D)),
+              child: Text(_tr('استلم ${station.coins} كوين', 'Claim ${station.coins} coins')))
+          else if (station.id != 'treasure' &&
+              (widget.onTaskNavigate != null || station.id == 'weekly_three'))
+            FilledButton(onPressed: () => Navigator.pop(context, 'task'),
+              child: Text(_tr('اذهب إلى المهمة', 'Go to task')))
+          else
+            Text(_tr('أكمل المهمات حتى تصبح هذه المحطة جاهزة', 'Complete the tasks to unlock the reward'),
+                textAlign: TextAlign.center),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(_tr('إغلاق','Close'))),
+        ]),
+      )),
+    );
+    if (!mounted) return;
+    if (result == 'claim') await _claim(station);
+    if (result == 'task') _startTask(station);
+  }
+
+  Widget _progressHeader(_Progress p) {
+    final colors = Theme.of(context).colorScheme;
+    final claimed = _kStations.where((s) => p.claimed.contains(s.id)).length;
+    return Container(padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: colors.surface, borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: colors.outlineVariant)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text(_tr('رحلتك نحو الكنز','Your treasure journey'),
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900))),
+          DecoratedBox(decoration: BoxDecoration(color: const Color(0xFFFFF1D7),
+            borderRadius: BorderRadius.circular(20)),
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.toll, color: Color(0xFFB6600C), size: 18),
+                const SizedBox(width: 4),
+                Text('${p.coins}', style: const TextStyle(color: Color(0xFF9A4609), fontWeight: FontWeight.w900)),
+              ]))),
+        ]),
+        const SizedBox(height: 8),
+        ClipRRect(borderRadius: BorderRadius.circular(9),
+          child: LinearProgressIndicator(value: claimed / _kStations.length,
+            minHeight: 8, color: _kOrange, backgroundColor: colors.outlineVariant)),
+        const SizedBox(height: 5),
+        Text(_tr('استلمت $claimed من ${_kStations.length} محطات',
+          'Claimed $claimed of ${_kStations.length} stations'),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
+      ]),
+    );
+  }
+
+  Widget _quest(_Station station, _Progress progress) {
+    final colors = Theme.of(context).colorScheme;
+    final view = _view(station, progress);
+    final ready = view.status == IslandStationStatus.ready;
+    final claimed = view.status == IslandStationStatus.claimed;
+    return Material(color: colors.surface, shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(17), side: BorderSide(color: colors.outlineVariant)),
+      child: InkWell(borderRadius: BorderRadius.circular(17),
+        onTap: () => _showStation(view, progress),
+        child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [
+          Container(width: 47, height: 47, decoration: BoxDecoration(
+            color: const Color(0xFFFFF2DA), borderRadius: BorderRadius.circular(13)),
+            child: Icon(claimed ? Icons.check_rounded : station.icon,
+              color: const Color(0xFFAF4C08), size: 25)),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(claimed ? _tr('أكملت الرحلة','Journey complete') :
+                ready ? _tr('مكافأة جاهزة','Reward ready') : _tr('مهمتك التالية','Your next quest'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700)),
+            Text(station.title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900)),
+            Text(station.task, style: Theme.of(context).textTheme.bodySmall),
+            if (progress.detail[station.id] case final detail?) Text(detail,
+              style: Theme.of(context).textTheme.labelSmall),
+          ])),
+          const SizedBox(width: 8),
+          Text('+${station.coins}', textDirection: TextDirection.ltr,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(color: _kOrange, fontWeight: FontWeight.w900)),
+        ]))),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: _kDark,
-      child: FutureBuilder<_Progress>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-                child: CircularProgressIndicator(color: _kOrange));
-          }
-          if (snapshot.hasError || !snapshot.hasData) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('تعذر تحميل خريطة الكنز',
-                      style: TextStyle(color: Colors.white)),
-                  const SizedBox(height: 12),
-                  ElevatedButton(
-                    onPressed: () => setState(() => _future = _load()),
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: _kOrange,
-                        foregroundColor: Colors.white),
-                    child: const Text('إعادة المحاولة'),
-                  ),
-                ],
-              ),
-            );
-          }
-          final progress = snapshot.data!;
-          _progress = progress;
-          final claimedCount = _kStations
-              .where((s) => progress.claimed.contains(s.id))
-              .length;
-          final currentIndex = _kStations.indexWhere(
-              (s) => !progress.claimed.contains(s.id));
-          return RefreshIndicator(
-            color: _kOrange,
-            onRefresh: () async => setState(() => _future = _load()),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 36),
-              children: [
-                _buildHeader(progress, claimedCount, currentIndex),
-                const SizedBox(height: 24),
-                _buildMap(progress, currentIndex),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildHeader(_Progress progress, int claimedCount, int currentIndex) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [_kOrange, Color(0xFFC2410C)],
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-        ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: _kOrange.withValues(alpha: 0.45),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.map, color: Colors.white, size: 30),
-              SizedBox(width: 10),
-              Text('خريطة الكنز',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 26,
-                      fontWeight: FontWeight.w900)),
-            ],
-          ),
-          const SizedBox(height: 6),
-          const Text('أكمل المهام، تقدّم بالمحطات، وافتح صندوق الكنز',
-              style: TextStyle(color: Colors.white70, fontSize: 14)),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              _headerChip(Icons.toll, '${progress.coins} كوين'),
-              const SizedBox(width: 10),
-              _headerChip(Icons.flag,
-                  currentIndex == -1
-                      ? 'أكملت الخريطة كلها 🏆'
-                      : 'المحطة ${currentIndex + 1} من ${_kStations.length}'),
-            ],
-          ),
-          const SizedBox(height: 16),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: LinearProgressIndicator(
-              value: claimedCount / _kStations.length,
-              minHeight: 12,
-              backgroundColor: Colors.black26,
-              valueColor: const AlwaysStoppedAnimation<Color>(_kCyan),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text('استلمت $claimedCount من ${_kStations.length} محطات',
-              style: const TextStyle(
-                  color: Colors.white, fontWeight: FontWeight.w700)),
-        ],
-      ),
-    );
-  }
-
-  Widget _headerChip(IconData icon, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.25),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: _kCyan, size: 18),
-          const SizedBox(width: 6),
-          Text(label,
-              style: const TextStyle(
-                  color: Colors.white, fontWeight: FontWeight.w800)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMap(_Progress progress, int currentIndex) {
-    const rowHeight = 118.0;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final points = <Offset>[
-          for (var i = 0; i < _kStations.length; i++)
-            Offset(
-              i.isEven ? width * 0.72 : width * 0.28,
-              i * rowHeight + 46,
-            ),
-        ];
-        return SizedBox(
-          height: _kStations.length * rowHeight + 20,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: _TreasurePathPainter(
-                    points: points,
-                    claimedCount: _kStations
-                        .where((s) => progress.claimed.contains(s.id))
-                        .length,
-                  ),
-                ),
-              ),
-              for (var i = 0; i < _kStations.length; i++)
-                _buildStation(progress, i, points[i], width, currentIndex),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildStation(_Progress progress, int i, Offset point, double width,
-      int currentIndex) {
-    final station = _kStations[i];
-    final claimed = progress.claimed.contains(station.id);
-    final done = progress.done[station.id] ?? false;
-    final isCurrent = i == currentIndex;
-    final isTreasure = station.id == 'treasure';
-    final nodeSize = isTreasure ? 84.0 : 68.0;
-    final labelOnRight = point.dx > width / 2;
-
-    final node = GestureDetector(
-      onTap: done && !claimed && _claimingId == null
-          ? () => _claim(station)
-          : null,
-      child: Container(
-        width: nodeSize,
-        height: nodeSize,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(
-            center: const Alignment(-0.4, -0.5),
-            radius: 1.1,
-            colors: claimed
-                ? const [_kCyan, Color(0xFF2E7D95)]
-                : done
-                    ? const [Color(0xFFFFB067), _kOrange, Color(0xFF9A3412)]
-                    : const [Color(0xFF3A434F), Color(0xFF232A33)],
-          ),
-          border: Border.all(
-            color: isCurrent ? Colors.white : Colors.white24,
-            width: isCurrent ? 3 : 1.5,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: (claimed ? _kCyan : _kOrange)
-                  .withValues(alpha: done || claimed ? 0.55 : 0.15),
-              blurRadius: isCurrent ? 26 : 14,
-              offset: const Offset(0, 8),
-            ),
-            const BoxShadow(
-              color: Colors.black54,
-              blurRadius: 6,
-              offset: Offset(0, 3),
-            ),
-          ],
-        ),
-        child: _claimingId == station.id
-            ? const Padding(
-                padding: EdgeInsets.all(20),
-                child: CircularProgressIndicator(
-                    color: Colors.white, strokeWidth: 3),
-              )
-            : Icon(
-                claimed ? Icons.check : station.icon,
-                color: Colors.white,
-                size: isTreasure ? 42 : 32,
-                shadows: const [
-                  Shadow(color: Colors.black45, offset: Offset(0, 2), blurRadius: 4),
-                ],
-              ),
-      ),
-    );
-
-    final detail = progress.detail[station.id];
-    final card = Container(
-      width: width * 0.42,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: _kDarkCard,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: claimed
-              ? _kCyan.withValues(alpha: 0.7)
-              : done
-                  ? _kOrange
-                  : Colors.white12,
-          width: done && !claimed ? 2 : 1,
-        ),
-        boxShadow: const [
-          BoxShadow(color: Colors.black54, blurRadius: 10, offset: Offset(0, 5)),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('${i + 1}. ${station.title}',
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 15)),
-          const SizedBox(height: 4),
-          Text(
-            detail == null ? station.task : '${station.task} ($detail)',
-            style: const TextStyle(color: Colors.white70, fontSize: 12.5),
-          ),
-          const SizedBox(height: 8),
-          if (claimed)
-            const Row(children: [
-              Icon(Icons.check_circle, color: _kCyan, size: 16),
-              SizedBox(width: 4),
-              Text('مستلمة',
-                  style: TextStyle(
-                      color: _kCyan, fontWeight: FontWeight.w800)),
-            ])
-          else if (done)
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _claimingId == null ? () => _claim(station) : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _kOrange,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-                child: Text('استلم ${station.coins} كوين',
-                    style: const TextStyle(fontWeight: FontWeight.w900)),
-              ),
-            )
-          else
-            Row(children: [
-              const Icon(Icons.toll, color: _kOrange, size: 16),
-              const SizedBox(width: 4),
-              Text('${station.coins} كوين',
-                  style: const TextStyle(
-                      color: _kOrange, fontWeight: FontWeight.w800)),
-            ]),
-        ],
-      ),
-    );
-
-    return Positioned(
-      top: point.dy - nodeSize / 2,
-      left: 0,
-      right: 0,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: point.dx - nodeSize / 2,
-            child: node,
-          ),
-          Positioned(
-            top: 2,
-            left: labelOnRight ? 0 : null,
-            right: labelOnRight ? null : 0,
-            child: card,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// مسار متعرج منقّط بعمق: ظل سفلي ثم خط سماوي للمستلم وبرتقالي للباقي.
-class _TreasurePathPainter extends CustomPainter {
-  final List<Offset> points;
-  final int claimedCount;
-  const _TreasurePathPainter({required this.points, required this.claimedCount});
-
-  Path _pathThrough(List<Offset> pts) {
-    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-    for (var i = 1; i < pts.length; i++) {
-      final prev = pts[i - 1];
-      final cur = pts[i];
-      final midY = (prev.dy + cur.dy) / 2;
-      path.cubicTo(prev.dx, midY, cur.dx, midY, cur.dx, cur.dy);
-    }
-    return path;
-  }
-
-  void _dashed(Canvas canvas, Path path, Paint paint) {
-    for (final metric in path.computeMetrics()) {
-      var distance = 0.0;
-      while (distance < metric.length) {
-        final end = math.min(distance + 14, metric.length);
-        canvas.drawPath(metric.extractPath(distance, end), paint);
-        distance += 24;
+    return FutureBuilder<_Progress>(future: _future, builder: (context, snapshot) {
+      _isRefreshing = snapshot.connectionState == ConnectionState.waiting && _claimingId == null;
+      if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator(color: _kOrange));
       }
-    }
+      if (snapshot.hasError || !snapshot.hasData) {
+        return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(_tr('تعذر تحميل جزيرة الكنز','Unable to load Treasure Island')),
+          const SizedBox(height: 10),
+          FilledButton(onPressed: _refresh, child: Text(_tr('إعادة المحاولة','Try again'))),
+        ]));
+      }
+      final progress = snapshot.data!;
+      _progress = progress;
+      final next = _next(progress);
+      final active = _selectedId ?? next.id;
+      return RefreshIndicator(color: _kOrange, onRefresh: _refresh,
+        child: ListView(padding: const EdgeInsets.all(12),
+          physics: const AlwaysScrollableScrollPhysics(), children: [
+            Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _progressHeader(progress),
+                const SizedBox(height: 6),
+                // The daily quest stays visible even when the island fills the viewport.
+                TextButton.icon(
+                  onPressed: () {
+                    final anchor = _weeklyKey.currentContext;
+                    if (anchor != null) Scrollable.ensureVisible(anchor,
+                      duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+                  },
+                  icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                  label: Text(progress.weeklyPlan.isCompleted
+                    ? _tr('تحدي ٧ أيام مكتمل', '7-day challenge completed')
+                    : progress.weeklyPlan.claimedToday
+                      ? _tr('مكافأة اليوم مستلمة', 'Today’s reward claimed')
+                      : _tr('تحدي اليوم • تابع تقدمك', 'Daily challenge • View progress')),
+                ),
+                const SizedBox(height: 4),
+                TreasureIslandMap(
+                  stations: _kStations.map((s) => _view(s, progress)).toList(),
+                  selectedId: active, arabic: _ar,
+                  isClaiming: _claimingId != null,
+                  onSelect: (s) => _showStation(s, progress),
+                ),
+                const SizedBox(height: 12),
+                _quest(next, progress),
+                const SizedBox(height: 10),
+                KeyedSubtree(key: _weeklyKey, child: WeeklyIslandChallenge(
+                  plan: progress.weeklyPlan, elapsed: widget.weeklyElapsed,
+                  target: widget.weeklyTarget, isClaiming: widget.weeklyClaiming || _weeklyReloading,
+                  canClaim: widget.weeklyTimerReady && widget.active && _claimingId == null && widget.onWeeklyClaim != null
+                    && snapshot.connectionState != ConnectionState.waiting,
+                  arabic: _ar, onClaim: () => _claimWeekly(progress),
+                )),
+                const SizedBox(height: 10),
+                Text(_tr('مكافأة الدخول اليومية ${CoinRewards.dailyLogin} كوين • تُحتسب عند الدخول المؤهل',
+                  'Daily login reward: ${CoinRewards.dailyLogin} coins on eligible sign-in'),
+                  textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+                const SizedBox(height: 10),
+                // An accessible list keeps every mission available without
+                // needing to locate the small 3D map markers.
+                ExpansionTile(title: Text(_tr('كل المحطات العشر','All ten stations')),
+                  children: [
+                    for (int i = 0; i < _kStations.length; i++)
+                      ListTile(leading: Icon(_view(_kStations[i], progress).status == IslandStationStatus.claimed
+                            ? Icons.check_circle : _kStations[i].icon, color: _kTeal),
+                        title: Text('${i+1}. ${_kStations[i].title}'),
+                        subtitle: Text(_kStations[i].task),
+                        trailing: Text('${_kStations[i].coins}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        onTap: () => _showStation(_view(_kStations[i], progress), progress)),
+                  ]),
+                const SizedBox(height: 20),
+              ]),
+            )),
+          ]),
+      );
+    });
   }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (points.length < 2) return;
-    final full = _pathThrough(points);
-
-    // ظل العمق
-    canvas.save();
-    canvas.translate(0, 6);
-    _dashed(
-        canvas,
-        full,
-        Paint()
-          ..color = Colors.black.withValues(alpha: 0.55)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 9
-          ..strokeCap = StrokeCap.round);
-    canvas.restore();
-
-    // المسار الباقي
-    _dashed(
-        canvas,
-        full,
-        Paint()
-          ..color = _kOrange.withValues(alpha: 0.55)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 6
-          ..strokeCap = StrokeCap.round);
-
-    // الجزء المستلم بالسماوي
-    if (claimedCount > 1) {
-      final donePts = points.sublist(0, math.min(claimedCount, points.length));
-      _dashed(
-          canvas,
-          _pathThrough(donePts),
-          Paint()
-            ..color = _kCyan
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 6
-            ..strokeCap = StrokeCap.round);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_TreasurePathPainter old) =>
-      old.claimedCount != claimedCount || old.points != points;
 }
