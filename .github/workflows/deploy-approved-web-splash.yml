@@ -1,0 +1,40 @@
+name: Deploy approved compatible LOQTA splash to web
+on:
+  push:
+    branches: ['nono/web-splash-compatible-20261226']
+    paths: ['.github/workflows/deploy-approved-web-splash.yml']
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build web --release --base-href /Loqta/ --no-wasm-dry-run
+      - name: Confirm approved startup artwork and no stale web splash
+        run: |
+          cmp assets/StartLOQTA.jpeg build/web/assets/assets/StartLOQTA.jpeg
+          grep -q 'src="assets/assets/StartLOQTA.jpeg"' build/web/index.html
+          ! grep -q 'splash/img/' build/web/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
