@@ -525,7 +525,7 @@ class _HomePageState extends State<HomePage>
       ),
       body: Column(
         children: [
-          _buildDiscoverFilterBar(),
+          _buildDiscoverFilterBar(location: location),
           // Products Grid
           Expanded(
             child: Consumer<ProductService>(
@@ -630,9 +630,7 @@ class _HomePageState extends State<HomePage>
                         return CustomScrollView(
                           controller: _scrollController,
                           slivers: [
-                            SliverToBoxAdapter(child: _discoverHeader(
-                              location: location,
-                            )),
+                            SliverToBoxAdapter(child: _discoverHeader()),
                             SliverToBoxAdapter(
                               key: const ValueKey('discover_editorial_picks'),
                               child: EditorialPicksSection(
@@ -801,28 +799,13 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Widget _discoverHeader({required DiscoverLocation? location}) {
-    final nearbyCity = _cityFilter;
+  Widget _discoverHeader() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DiscoverQuickControls(
           selected: _shortcut,
           onCategory: _selectDiscoverShortcut,
-          nearby: _nearbySort,
-          hasSavedLocation: location != null && nearbyCity == null,
-          city: nearbyCity == null ? null : _cityDisplayName(nearbyCity),
-          onCity: () => _pickCityFilter(),
-          onNearby: () async {
-            if (_nearbySort) {
-              setState(() => _nearbySort = false);
-            } else if (location != null || _cityFilter != null) {
-              setState(() => _nearbySort = true);
-            } else {
-              await _pickCityFilter();
-              if (mounted && _cityFilter != null) setState(() => _nearbySort = true);
-            }
-          },
         ),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 260),
@@ -884,7 +867,7 @@ class _HomePageState extends State<HomePage>
     });
   }
 
-  Widget _buildDiscoverFilterBar() {
+  Widget _buildDiscoverFilterBar({required DiscoverLocation? location}) {
     final colors = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -934,6 +917,20 @@ class _HomePageState extends State<HomePage>
                 _buildSmallFilterButton(label: _priceFilterLabel(), icon: Icons.attach_money, onTap: _pickPriceFilter),
                 const SizedBox(width: 8),
                 _buildSmallFilterButton(label: _tr('إعادة ضبط', 'Reset'), icon: Icons.restart_alt, onTap: _resetDiscoverFilters),
+                const SizedBox(width: 8),
+                DiscoverNearbyFilter(
+                  selected: _nearbySort,
+                  onPressed: () async {
+                    if (_nearbySort) {
+                      setState(() => _nearbySort = false);
+                    } else if (location != null || _cityFilter != null) {
+                      setState(() => _nearbySort = true);
+                    } else {
+                      await _pickCityFilter();
+                      if (mounted && _cityFilter != null) setState(() => _nearbySort = true);
+                    }
+                  },
+                ),
               ],
             ),
           ),

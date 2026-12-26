@@ -1,4 +1,4 @@
-
+import java.util.Properties
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -7,6 +7,22 @@ plugins {
     // for UI testing without Firebase configuration present.
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Read signing only from the owner's ignored local key.properties file.
+val releaseKeyProperties = Properties()
+val releaseKeyPropertiesFile = rootProject.file("key.properties")
+val releaseSigningConfigured = releaseKeyPropertiesFile.isFile
+if (releaseSigningConfigured) {
+    releaseKeyPropertiesFile.inputStream().use { releaseKeyProperties.load(it) }
+    for (name in listOf("storeFile", "storePassword", "keyAlias", "keyPassword")) {
+        require(!releaseKeyProperties.getProperty(name).isNullOrBlank()) {
+            "Missing release signing property: $name"
+        }
+    }
+    require(rootProject.file(releaseKeyProperties.getProperty("storeFile")).isFile) {
+        "Release upload keystore file was not found"
+    }
 }
 
 android {
@@ -30,21 +46,27 @@ android {
         applicationId = "com.loqta.nba_markt"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        versionCode = 11 // Passe ggf. an
-        versionName = "1.1.0" // Passe ggf. an
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
     }
 
-    signingConfigs {
-        create("release") {
-            storeFile = file("../release-key.jks")
-            storePassword = "12120012@"
-            keyAlias = "release"
-            keyPassword = "12120012@"
+        signingConfigs {
+        if (releaseSigningConfigured) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeyProperties.getProperty("storeFile"))
+                storePassword = releaseKeyProperties.getProperty("storePassword")
+                keyAlias = releaseKeyProperties.getProperty("keyAlias")
+                keyPassword = releaseKeyProperties.getProperty("keyPassword")
+            }
         }
     }
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            // Do not substitute the Android debug key for a Play release.
+            // When the upload key is unavailable, the build is unsigned.
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             isShrinkResources = false
         }

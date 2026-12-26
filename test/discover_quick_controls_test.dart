@@ -46,38 +46,53 @@ void main() {
   });
 
   for (final dark in [false, true]) {
-    testWidgets('Arabic narrow mobile shortcut and nearby controls, dark=$dark', (tester) async {
+    testWidgets('Arabic narrow mobile categories leave space for ads, dark=$dark', (tester) async {
       await tester.binding.setSurfaceSize(const Size(320, 640));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       var category = DiscoverShortcut.all;
       var nearby = false;
-      String? city;
       await tester.pumpWidget(MaterialApp(
         locale: const Locale('ar'), supportedLocales: const [Locale('ar')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: dark ? ThemeData.dark() : ThemeData.light(),
-        home: Scaffold(body: StatefulBuilder(builder: (_, setState) => DiscoverQuickControls(
-          key: const ValueKey('discover_controls'),
-          selected: category,
-          onCategory: (value) => setState(() => category = value),
-          nearby: nearby, hasSavedLocation: false,
-          city: city,
-          onNearby: () => setState(() => nearby = !nearby),
-          onCity: () => setState(() => city = 'بغداد'),
+        home: Scaffold(body: StatefulBuilder(builder: (_, setState) => Column(
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                OutlinedButton(onPressed: () {}, child: const Text('المدينة')),
+                DiscoverNearbyFilter(
+                  selected: nearby,
+                  onPressed: () => setState(() => nearby = !nearby),
+                ),
+              ]),
+            ),
+            DiscoverQuickControls(
+              key: const ValueKey('discover_controls'),
+              selected: category,
+              onCategory: (value) => setState(() => category = value),
+            ),
+            const SizedBox(key: ValueKey('ad-slot'), height: 100),
+          ],
         ))),
       ));
       await tester.pumpAndSettle();
+      final controls = find.byKey(const ValueKey('discover_controls'));
+      final adSlot = find.byKey(const ValueKey('ad-slot'));
+      expect(tester.getSize(controls).height, 96);
+      expect(tester.getRect(adSlot).top, tester.getRect(controls).bottom);
+      expect(find.text('كل شي قريب عليك'), findsNothing);
+      expect(find.text('اختر موقع العرض أو مدينتك'), findsNothing);
+      expect(find.text('اختر المدينة'), findsNothing);
       await tester.tap(find.text('سيارات'));
       await tester.pumpAndSettle();
       expect(category, DiscoverShortcut.cars);
-      await tester.tap(find.text('اختر المدينة'));
-      await tester.pumpAndSettle();
-      expect(find.text('بغداد'), findsOneWidget);
-      await tester.tap(find.text('الأقرب إليك'));
+      expect(find.text('المدينة'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('discover-nearby-filter')));
       await tester.pumpAndSettle();
       expect(nearby, isTrue);
-      expect(find.textContaining('لن نعرض مسافة غير معروفة'), findsOneWidget);
       expect(find.text('الترتيب الافتراضي'), findsOneWidget);
+      expect(tester.getSize(controls).height, 96);
       expect(tester.takeException(), isNull);
     });
   }

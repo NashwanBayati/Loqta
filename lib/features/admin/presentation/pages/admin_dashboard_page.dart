@@ -265,9 +265,6 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
               AdminOverviewPanel(
                 key: _overviewKey,
                 load: () => _overview.load(),
-                onManage: _manage,
-                onAds: _openAds,
-                onSupport: _openSupport,
                 onOpenListing: (item) => _openListing(item.kind, item.id),
                 editorialAction: (item) =>
                     _editorial(item.kind, item.id, item.title),

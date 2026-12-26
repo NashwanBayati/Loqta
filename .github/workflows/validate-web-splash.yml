@@ -13,7 +13,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: {channel: stable}
       - run: flutter pub get
-      - run: flutter test test/product_model_test.dart test/discover_quick_controls_test.dart test/editorial_picks_test.dart test/product_detail_gallery_test.dart test/product_detail_page_test.dart test/treasure_island_test.dart test/publish_wizard_test.dart test/service_publish_wizard_test.dart test/product_publish_validation_test.dart test/product_publish_wizard_test.dart test/chat_share_test.dart test/saved_location_store_test.dart test/support_request_draft_test.dart test/admin_overview_test.dart
+      - run: flutter test test/product_model_test.dart test/discover_quick_controls_test.dart test/editorial_picks_test.dart test/product_detail_gallery_test.dart test/product_detail_page_test.dart test/treasure_island_test.dart test/publish_wizard_test.dart test/service_publish_wizard_test.dart test/product_publish_validation_test.dart test/product_publish_wizard_test.dart test/chat_share_test.dart test/saved_location_store_test.dart test/support_request_draft_test.dart test/admin_overview_test.dart test/coin_purchase_support_test.dart test/account_contact_links_test.dart
       - run: flutter build web --release --base-href /Loqta/ --no-wasm-dry-run
       - name: Confirm exact artwork and no stale web startup source
         run: |
@@ -32,4 +32,4 @@ jobs:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '25'}
       - run: npm ci --prefix editorial-rules-tests --ignore-scripts --no-audit --no-fund
-      - run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-loqta-editorial --config firebase.editorial.emulator.json --only firestore "npm --prefix editorial-rules-tests test"
+      - run: npx --yes --package=firebase-tools@16.0.1 --package=eventsource-parser@3.1.1 -- firebase emulators:exec --project demo-loqta-editorial --config firebase.editorial.emulator.json --only firestore "npm --prefix editorial-rules-tests test"

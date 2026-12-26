@@ -108,23 +108,13 @@ class DiscoverQuickControls extends StatelessWidget {
     super.key,
     required this.selected,
     required this.onCategory,
-    required this.nearby,
-    required this.hasSavedLocation,
-    required this.city,
-    required this.onNearby,
-    required this.onCity,
   });
 
   final DiscoverShortcut selected;
   final ValueChanged<DiscoverShortcut> onCategory;
-  final bool nearby, hasSavedLocation;
-  final String? city;
-  final VoidCallback onNearby, onCity;
-
   @override
   Widget build(BuildContext context) {
     final ar = Localizations.localeOf(context).languageCode == 'ar';
-    String tr(String a, String e) => ar ? a : e;
     final colors = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final teal = dark ? const Color(0xFF80DEEA) : const Color(0xFF116C7A);
@@ -179,72 +169,43 @@ class DiscoverQuickControls extends StatelessWidget {
             },
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: DecoratedBox(
-            decoration: BoxDecoration(color: tealSurface, borderRadius: BorderRadius.circular(16)),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.location_on_outlined, color: teal, size: 26),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(tr('كل شي قريب عليك', 'Everything nearby'),
-                              style: TextStyle(fontWeight: FontWeight.w800, color: teal, fontSize: 17)),
-                            if (city != null)
-                              Text(city!, style: TextStyle(fontSize: 12, color: teal))
-                            else
-                              Text(nearby && hasSavedLocation
-                                  ? tr('حسب عنوانك المحفوظ', 'Using your saved address')
-                                  : tr('اختر موقع العرض أو مدينتك', 'Choose nearby or your city'),
-                                style: TextStyle(fontSize: 12, color: teal)),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8, runSpacing: 6,
-                    children: [
-                      FilledButton.tonalIcon(
-                        onPressed: onNearby,
-                        icon: Icon(nearby ? Icons.check : Icons.near_me_outlined, size: 18),
-                        label: Text(nearby
-                            ? tr('الترتيب الافتراضي', 'Default order')
-                            : tr('الأقرب إليك', 'Nearest first')),
-                        style: FilledButton.styleFrom(minimumSize: const Size(0, 36)),
-                      ),
-                      OutlinedButton(
-                        onPressed: onCity,
-                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 36)),
-                        child: Text(city == null
-                            ? tr('اختر المدينة', 'Choose city')
-                            : tr('تغيير المدينة', 'Change city')),
-                      ),
-                    ],
-                  ),
-                  if (nearby)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(hasSavedLocation
-                          ? tr('المسافة تقريبية؛ الإعلانات المروّجة تظهر أولاً.', 'Approximate distance; promoted listings appear first.')
-                          : tr('حسب المدينة المختارة؛ لن نعرض مسافة غير معروفة.', 'Using the selected city; unknown distances are not shown.'),
-                        style: TextStyle(color: teal, fontSize: 11)),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
       ],
+    );
+  }
+}
+
+/// Keep optional proximity sorting in the existing horizontal filter row,
+/// without taking another row of space above the ads.
+class DiscoverNearbyFilter extends StatelessWidget {
+  const DiscoverNearbyFilter({
+    super.key,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final label = selected
+        ? (ar ? 'الترتيب الافتراضي' : 'Default order')
+        : (ar ? 'الأقرب إليك' : 'Nearest first');
+    return Semantics(
+      selected: selected,
+      child: OutlinedButton.icon(
+        key: const ValueKey('discover-nearby-filter'),
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 40),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          visualDensity: VisualDensity.compact,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        ),
+        icon: Icon(selected ? Icons.check : Icons.near_me_outlined, size: 14),
+        label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+      ),
     );
   }
 }

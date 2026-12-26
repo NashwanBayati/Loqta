@@ -20,6 +20,7 @@ import '../../../test/presentation/pages/firebase_test_page.dart';
 import '../../../chat/presentation/pages/chat_migration_page.dart';
 import '../../../wishlist/presentation/pages/wishlist_page.dart';
 import '../../../support/presentation/pages/contact_admin_page.dart';
+import '../widgets/account_contact_links.dart';
 import 'edit_profile_page.dart';
 import 'edit_home_addresses_page.dart';
 import 'my_products_page.dart';
@@ -27,7 +28,6 @@ import 'saved_items_page.dart';
 
 import 'my_services_page.dart';
 import '../../../admin/presentation/pages/admin_dashboard_page.dart';
-import '../../../admin/presentation/pages/admin_ad_manager_page.dart';
 import '../../../../core/services/coin_service.dart';
 import '../../../../core/theme/loqta_colors.dart';
 import '../../../coins/pages/coin_wallet_page.dart';
@@ -271,10 +271,12 @@ class _AccountPageState extends State<AccountPage> {
           const Divider(height: 1),
           const SizedBox(height: 12),
           Center(child: Text(
-            _tr('تطوير لگطة بواسطة VIT للحلول الرقمية والبرمجية', 'LOQTA developed by VIT Digital and Software Solutions'),
+            _tr('تطوير لُگطة بواسطة VIT للحلول الرقمية والبرمجية', 'LOQTA developed by VIT Digital and Software Solutions'),
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
           )),
+          const SizedBox(height: 4),
+          const Center(child: AccountContactLinks()),
           const SizedBox(height: 4),
           Center(child: Text(
             '© ${DateTime.now().year} VIT · ${_tr('جميع الحقوق محفوظة', 'All rights reserved')}',
@@ -799,52 +801,6 @@ class _AccountPageState extends State<AccountPage> {
                                         builder: (_) =>
                                             const AdminDashboardPage(),
                                       ),
-                                    );
-                                  },
-                                );
-                              },
-                            );
-                          },
-                        ),
-                        // Admin Ads Manager
-                        Consumer<EnhancedAuthService>(
-                          builder: (context, authService, _) {
-                            final userId = authService.user?.uid;
-                            if (userId == null) return const SizedBox.shrink();
-                            return StreamBuilder<
-                                DocumentSnapshot<Map<String, dynamic>>>(
-                              stream: FirebaseFirestore.instance
-                                  .collection('users')
-                                  .doc(userId)
-                                  .snapshots(includeMetadataChanges: true),
-                              builder: (context, snapshot) {
-                                final data = snapshot.data?.data() ??
-                                    const <String, dynamic>{};
-                                final isAdmin = data['isAdmin'] == true &&
-                                    !authService.isGuest && authService.user?.isAnonymous == false &&
-                                    snapshot.data?.metadata.isFromCache == false &&
-                                    snapshot.data?.metadata.hasPendingWrites == false &&
-                                    snapshot.data?.id == userId;
-                                if (!isAdmin) return const SizedBox.shrink();
-                                return ListTile(
-                                  leading: const Icon(Icons.campaign_outlined,
-                                      color: Colors.deepOrange),
-                                  title: Text(
-                                    'إدارة الإعلانات',
-                                    style: AppTextStyles.bodyLarge
-                                        .copyWith(fontWeight: FontWeight.w600),
-                                  ),
-                                  subtitle: Text('إعلانات صفحة اكتشف',
-                                      style: AppTextStyles.bodyMedium),
-                                  trailing: const Icon(Icons.arrow_forward_ios,
-                                      size: 16),
-                                  onTap: () {
-                                    Navigator.pop(context);
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                          builder: (_) =>
-                                              const AdminAdManagerPage()),
                                     );
                                   },
                                 );
