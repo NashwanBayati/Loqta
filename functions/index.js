@@ -96,23 +96,65 @@ async function deleteUserAuxiliaryData(userId) {
   ]);
 }
 
-async function deleteUserCompletely(userId) {
-  await Promise.all([
-    deleteUserOwnedListings(userId),
-    deleteUserAuxiliaryData(userId),
-    deleteUserChats(userId),
-  ]);
-
-  await admin.firestore().collection('public_profiles').doc(userId).delete();
-  await admin.firestore().collection('users').doc(userId).delete();
-
-  try {
-    await admin.auth().deleteUser(userId);
-  } catch (error) {
-    if (!error || error.code !== 'auth/user-not-found') {
-      throw error;
-    }
-  }
+// Production cleanup only after independent migration and privacy/retention approval.
+function deletionApproved(){return process.env.LOQTA_DELETION_EXECUTION_ENABLED==='true' && process.env.LOQTA_LEGACY_ASSET_MIGRATION_COMPLETE==='true';}
+async function pendingModeration(uid){
+ const db=admin.firestore();let n=0;
+ for(const field of ['subjectUserId','reporterUid']){
+  for(const status of ['open','in_review']){const snap=await db.collection('moderation_reports').where(field,'==',uid).where('status','==',status).limit(1).get();n+=snap.size;}
+ }
+ return n;
+}
+async function forEachPage(query,fn){
+ let cursor=null;for(let page=0;page<100;page++){
+  let q=query.orderBy(admin.firestore.FieldPath.documentId()).limit(100);if(cursor)q=q.startAfter(cursor);
+  const snap=await q.get();for(const doc of snap.docs)await fn(doc);
+  if(snap.size<100)return;cursor=snap.docs[snap.size-1];
+ }
+ throw Error('bounded cleanup requires another run');
+}
+async function deleteUserCompletely(uid){
+ const db=admin.firestore(),profile=db.collection('users').doc(uid),job=db.collection("deletion_jobs").doc(uid),user=await profile.get();
+ const processing=(await job.get()).exists;
+ const dueAt=user.data()?.accountDeleteAfter;const due=processing||(!!dueAt&&dueAt.toMillis()<=Date.now()&&user.data()?.accountDeletionPending===true);
+ // A hold requires human review; no automatic deletion while open disputes exist.
+ const plan=deletion.cleanupPlan(uid,{due,approved:deletionApproved(),legacyUnmapped:!deletionApproved(),openReports:deletionApproved()?await pendingModeration(uid):0});
+ if(!plan.eligible)return {ok:false,blockers:plan.blockers};
+ const byKey=(collection,id)=>db.collection(collection).doc(id);
+ const adapter={
+  async freezeAccount(id){await job.set({status:'processing'},{merge:true});await db.collection('deleted_accounts').doc(id).set({createdAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});if((await profile.get()).exists)await profile.set({accountDeletionProcessing:true},{merge:true});try{await admin.auth().updateUser(id,{disabled:true});await admin.auth().revokeRefreshTokens(id);}catch(e){if(e.code!=='auth/user-not-found')throw e;}},
+  async unlinkInteractions(id){await forEachPage(profile.collection('listing_interactions'),async state=>{
+    const v=state.data();if(!market.ALLOWED_COLLECTIONS.has(v.collection)||!market.validId(v.listingId))throw Error('invalid-interaction-needs-review');
+    const listing=byKey(v.collection,v.listingId);
+    await db.runTransaction(async tx=>{const [current,item]=await Promise.all([tx.get(state.ref),tx.get(listing)]);if(!current.exists)return;const x=current.data();if(item.exists){const data=item.data(),changes={};if(x.saved)changes.saveCount=deletion.countDelta(data.saveCount,-1);if(x.liked)changes.likeCount=deletion.countDelta(data.likeCount,-1);if(Object.keys(changes).length)tx.update(listing,changes);}tx.delete(state.ref);});
+   });},
+  async unlinkSocial(id){
+   await forEachPage(profile.collection('following'),async link=>{const target=link.id,other=byKey('users',target),reverse=other.collection('followers').doc(id);await db.runTransaction(async tx=>{const [local,remote,doc]=await Promise.all([tx.get(link.ref),tx.get(reverse),tx.get(other)]);if(!local.exists)return;if(doc.exists&&remote.exists)tx.update(other,{followerCount:deletion.countDelta(doc.data().followerCount,-1)});tx.delete(reverse);tx.delete(link.ref);});});
+   await forEachPage(profile.collection('followers'),async link=>{await byKey('users',link.id).collection('following').doc(id).delete();await link.ref.delete();});
+   await forEachPage(profile.collection('rated_sellers'),async link=>{const other=byKey('users',link.id),rate=other.collection('seller_ratings').doc(id);await db.runTransaction(async tx=>{const [local,remote,doc]=await Promise.all([tx.get(link.ref),tx.get(rate),tx.get(other)]);if(!local.exists)return;if(doc.exists&&remote.exists){const count=deletion.countDelta(doc.data().sellerRatingCount,-1),sum=deletion.countDelta(doc.data().sellerRatingSum,-remote.data().rating);tx.update(other,{sellerRatingCount:count,sellerRatingSum:sum,sellerRatingAvg:count?sum/count:0});}tx.delete(rate);tx.delete(link.ref);});});
+   await forEachPage(profile.collection('seller_ratings'),async link=>{await byKey('users',link.id).collection('rated_sellers').doc(id).delete();await link.ref.delete();});
+  },
+  async redactOwnedChatMessages(id){const prefixes=[];await forEachPage(db.collection('chats').where('participant_ids','array-contains',id),async chat=>{
+    if(!market.validId(chat.id))throw Error('legacy-chat-needs-review');prefixes.push(`chat_images/${chat.id}/${id}/`);
+    await forEachPage(chat.ref.collection('messages').where('sender_id','==',id),async msg=>{await msg.ref.set({text:'[deleted]',sender_name:'Deleted account',sender_avatar:null,image_paths:[],is_image:false,is_location:false,latitude:null,longitude:null,location_name:null,redacted:true},{merge:true});});
+    const d=chat.data(),patch={last_message:'[conversation retained; account deleted]',product_image_url:null};
+    if(d.participant_id_1===id){patch.participant_name_1='Deleted account';patch.participant_avatar_1=null;}
+    if(d.participant_id_2===id){patch.participant_name_2='Deleted account';patch.participant_avatar_2=null;}
+    await chat.ref.set(patch,{merge:true});
+   });return prefixes;},
+  async purgePrefix(prefix){if(!deletion.validStoragePrefix(uid,prefix))throw Error('unsafe-storage-prefix');await admin.storage().bucket().deleteFiles({prefix,force:false});},
+  async removeOwnedListings(id){for(const [kind,field] of [['products','sellerId'],['services','ownerId']])await forEachPage(db.collection(kind).where(field,'==',id),async doc=>{await db.recursiveDelete(doc.ref);});},
+  async removeAuxiliary(id){await forEachPage(db.collection('coin_transactions').where('userId','==',id),async doc=>doc.ref.delete());await forEachPage(db.collection('deleted_products').where('ownerId','==',id),async doc=>db.recursiveDelete(doc.ref));
+   for(const [group,field] of [['listing_interactions','ownerId'],['blocked','targetUid'],['conversation_contacts','targetUid'],['peers','targetUid']])await forEachPage(db.collectionGroup(group).where(field,'==',id),async doc=>doc.ref.delete());
+   await db.recursiveDelete(db.collection('communication_blocks').doc(id));
+   await forEachPage(db.collectionGroup('notifications').where('actorId','==',id),async doc=>doc.ref.set({actorId:null,message:'Deleted account'},{merge:true}));
+   // Closed reports remain restricted for the documented retention period, but remove identity/notes. Open reports would have blocked execution.
+   for(const field of ['reporterUid','subjectUserId'])await forEachPage(db.collection('moderation_reports').where(field,'==',id),async doc=>doc.ref.set({[field]:null,note:'',redacted:true},{merge:true}));
+  },
+  async removePrivateProfile(id){await db.collection('public_profiles').doc(id).delete();await db.recursiveDelete(profile);},
+  async removeAuth(id){try{await admin.auth().deleteUser(id);}catch(e){if(e.code!=='auth/user-not-found')throw e;}}
+ };
+ const result=await deletion.executePlan(plan,adapter);await job.delete();return result;
 }
 
 exports.requestAccountDeletion = functions.https.onCall(async (data, context) => {
@@ -123,7 +165,10 @@ exports.requestAccountDeletion = functions.https.onCall(async (data, context) =>
     );
   }
 
-  const userId = context.auth.uid;
+  const userId = await authenticatedMember(context);
+  const existing=await admin.firestore().collection('users').doc(userId).get();
+  if(existing.data()?.accountDeletionProcessing===true)throw new functions.https.HttpsError('failed-precondition','Deletion processing');
+  if(existing.data()?.accountDeletionPending===true && existing.data()?.accountDeleteAfter) return {success:true,userId,deleteAfter:existing.data().accountDeleteAfter.toDate().toISOString()};
   const now = admin.firestore.Timestamp.now();
   const deleteAfterMs = Date.now() + (30 * 24 * 60 * 60 * 1000);
   const deleteAfter = admin.firestore.Timestamp.fromMillis(deleteAfterMs);
@@ -164,6 +209,7 @@ exports.cancelAccountDeletionRequest = functions.https.onCall(async (data, conte
     );
   }
 
+  if(userDoc.data()?.accountDeletionProcessing===true)throw new functions.https.HttpsError('failed-precondition','Deletion processing');
   await userRef.set(
     {
       accountDeletionPending: false,
@@ -185,38 +231,26 @@ exports.processPendingAccountDeletions = functions.pubsub
   .schedule('0 2 * * *')
   .timeZone('Asia/Baghdad')
   .onRun(async () => {
+    if(!deletionApproved()) { functions.logger.info('Account deletion execution is gated off'); return null; }
     const usersRef = admin.firestore().collection('users');
     const pendingSnap = await usersRef
-      .where('accountDeletionPending', '==', true)
+      .where('accountDeletionPending', '==', true).where('accountDeleteAfter','<=',admin.firestore.Timestamp.now()).orderBy('accountDeleteAfter').limit(20)
       .get();
 
-    const nowMs = Date.now();
-    let deletedCount = 0;
-
-    for (const userDoc of pendingSnap.docs) {
-      const data = userDoc.data() || {};
-      const dueAt = data.accountDeleteAfter;
-      const dueMs = dueAt && typeof dueAt.toMillis === 'function'
-        ? dueAt.toMillis()
-        : null;
-
-      if (!dueMs || dueMs > nowMs) {
-        continue;
-      }
-
+    const retries=await admin.firestore().collection('deletion_jobs').where('status','==','processing').limit(20).get();
+    const candidates=[...new Set([...pendingSnap.docs,...retries.docs].map(d=>d.id))].slice(0,20);
+    let deletedCount=0;
+    for(const id of candidates){
       try {
-        await deleteUserCompletely(userDoc.id);
-        deletedCount += 1;
+        const result=await deleteUserCompletely(id);
+        if(result.ok) deletedCount+=1;
       } catch (error) {
-        functions.logger.error('Failed to delete due account', {
-          userId: userDoc.id,
-          error: error && error.message ? error.message : error,
-        });
+        functions.logger.error('Due account cleanup deferred for review');
       }
     }
 
     functions.logger.info('Pending account deletion run completed', {
-      dueCandidates: pendingSnap.size,
+      dueCandidates: candidates.length,
       deletedCount,
     });
 
@@ -230,6 +264,11 @@ exports.sendChatNotification = functions.firestore
     const senderId = message.sender_id;
     const chatSnap = await admin.firestore().collection('chats').doc(context.params.chatId).get();
     const receiverId = privacy.otherParticipant(chatSnap.data(), senderId);
+    if (!receiverId || await eitherBlocked(admin.firestore(),senderId,receiverId)) return null;
+    const contactBatch=admin.firestore().batch();
+    contactBatch.set(admin.firestore().collection('users').doc(senderId).collection('conversation_contacts').doc(receiverId),{sent:true,targetUid:receiverId},{merge:true});
+    contactBatch.set(admin.firestore().collection('users').doc(receiverId).collection('conversation_contacts').doc(senderId),{received:true,targetUid:senderId},{merge:true});
+    await contactBatch.commit();
     const sender = senderId ? await admin.firestore().collection('public_profiles').doc(senderId).get() : null;
     const senderName = sender?.data()?.name || 'مجهول';
 
@@ -521,8 +560,7 @@ exports.adminDeleteUserCompletely = functions.https.onCall(async (data, context)
     );
   }
 
-  await deleteUserCompletely(userId);
-  return { success: true, userId };
+  throw new functions.https.HttpsError('failed-precondition','Immediate admin deletion is disabled; use a reviewed retention and account-deletion request.');
 });
 // A server-managed public projection: no phone, email, coordinates, wallet,
 // auth provider, notification tokens or admin status are copied.
@@ -533,67 +571,129 @@ exports.syncPublicProfile = functions.firestore.document('users/{uid}').onWrite(
   return ref.set(privacy.publicProfile(change.after.data() || {}));
 });
 
-function authenticatedMember(context) {
+async function authenticatedMember(context) {
   const uid=context.auth?.uid;
   if (!uid || context.auth.token.firebase?.sign_in_provider === 'anonymous') throw new functions.https.HttpsError('unauthenticated','Sign in first');
+  const db=admin.firestore(); const [job,tombstone]=await Promise.all([db.collection("deletion_jobs").doc(uid).get(),db.collection("deleted_accounts").doc(uid).get()]);
+  if(job.exists||tombstone.exists)throw new functions.https.HttpsError("permission-denied","Account deletion in progress");
   return uid;
 }
 function validDocId(value) { return typeof value === 'string' && value.length > 0 && value.length <= 180 && !value.includes('/'); }
 function badInput() { return new functions.https.HttpsError('invalid-argument','Invalid request'); }
-// Compatibility with the existing listing cards. Only authenticated server code
-// can change engagement fields; migrate legacy public UID arrays to private
-// interaction documents in the subsequent release.
-exports.listingInteraction = functions.https.onCall(async (data,context) => {
-  const uid=authenticatedMember(context);
-  if (!['products','services'].includes(data?.collection) || !validDocId(data?.id) || !['save','like','view'].includes(data?.action) || (data.action!=='view' && typeof data.active!=='boolean')) throw badInput();
+const market = require('./marketplace-domain');
+const deletion = require('./account-cleanup');
+const {FieldValue} = admin.firestore;
+function interactionError(error) {
+  if (error?.code && typeof error.code === 'string') throw error;
+  if (error?.message === 'migration-required' || error?.message === 'counter-review-required') throw new functions.https.HttpsError('failed-precondition','Listing data requires migration/review');
+  throw badInput();
+}
+function blockRef(db,a,b) { return db.collection('users').doc(a).collection('blocked').doc(b); }
+async function eitherBlocked(db,a,b,transaction=null) {
+  if (!market.validId(a) || !market.validId(b)) return true;
+  const refs=[blockRef(db,a,b),blockRef(db,b,a)];
+  const states=await Promise.all(refs.map(ref=>transaction?transaction.get(ref):ref.get()));
+  return states.some(s=>s.exists);
+}
+// Authoritative interaction state is private to the actor. Public records carry only counts.
+exports.listingInteraction = functions.https.onCall(async(data,context)=>{
+  const uid=await authenticatedMember(context); let key;
+  try {key=market.listingKey(data?.collection,data?.id);} catch(e){throw badInput();}
+  if(!['save','like','view'].includes(data.action) || (data.action!=='view'&&typeof data.active!=='boolean'))throw badInput();
   const db=admin.firestore(); const ref=db.collection(data.collection).doc(data.id);
+  const stateRef=db.collection('users').doc(uid).collection('listing_interactions').doc(key);
   return db.runTransaction(async tx=>{
-    const snap=await tx.get(ref); if(!snap.exists) throw new functions.https.HttpsError('not-found','Listing not found');
-    const listing=snap.data(); const field=data.action==='save'?'savedBy':'likedBy';
-    const ids=Array.isArray(listing[field])?[...new Set(listing[field].filter(x=>typeof x==='string'))]:[];
-    if(data.action==='view') {
-      const marker=ref.collection('viewers').doc(uid), seen=await tx.get(marker);
-      if(!seen.exists || seen.data().day!==new Date().toISOString().slice(0,10)) {
-        tx.set(marker,{day:new Date().toISOString().slice(0,10)}); tx.update(ref,{viewCount:admin.firestore.FieldValue.increment(1)});
-      }
-      return {ok:true};
+    const [snap,prior]=await Promise.all([tx.get(ref),tx.get(stateRef)]);
+    if(!snap.exists)throw new functions.https.HttpsError('not-found','Listing not found');
+    const listing=snap.data(), owner=listing[data.collection==='products'?'sellerId':'ownerId'];
+    if(!market.validId(owner))throw new functions.https.HttpsError('failed-precondition','Listing owner unavailable');
+    if(uid===owner && data.action!=='save')throw new functions.https.HttpsError('failed-precondition','Cannot interact with your own listing');
+    if((data.action==='view'||data.active) && (await eitherBlocked(db,uid,owner,tx)))throw new functions.https.HttpsError('permission-denied','Interaction unavailable');
+    let next;try{next=market.applyInteraction(listing,prior.data(),data.action,data.active,market.utcDay(new Date()));}catch(error){interactionError(error);}
+    if(!next.changed)return {ok:true,count:next.count,saved:next.state.saved,liked:next.state.liked};
+    tx.set(stateRef,{...next.state,collection:data.collection,listingId:data.id,ownerId:owner,updatedAt:FieldValue.serverTimestamp()},{merge:true});
+    tx.update(ref,{[next.countField]:next.count});
+    // One deterministic notification document per actor/listing prevents toggle spam.
+    if(data.action==='like'&&data.active&&owner!==uid){
+      const notif=db.collection('users').doc(owner).collection('notifications').doc(`like_${uid}_${key}`);
+      tx.set(notif,{type:'post_like',message:'أعجب أحد المستخدمين بإعلانك',actorId:uid,postId:data.id,postType:data.collection==='products'?'product':'service',isRead:false,createdAt:FieldValue.serverTimestamp()},{merge:true});
     }
-    const before=ids.includes(uid);
-    if(data.active===before) return {ok:true,count:ids.length};
-    if(data.active && ids.length>=5000) throw new functions.https.HttpsError('resource-exhausted','Interaction limit reached');
-    const next=data.active?[...ids,uid]:ids.filter(x=>x!==uid);
-    const update={[field]:next}; if(data.action==='like') update.likeCount=next.length;
-    tx.update(ref,update);
-    // Notification recipient derived from trusted listing owner; fixed content.
-    const owner=listing[data.collection==='products'?'sellerId':'ownerId'];
-    if(data.action==='like' && data.active && validDocId(owner) && owner!==uid){
-      const notif=db.collection('users').doc(owner).collection('notifications').doc();
-      tx.set(notif,{type:'post_like',message:'أعجب أحد المستخدمين بإعلانك',actorId:uid,postId:data.id,postType:data.collection==='products'?'product':'service',isRead:false,createdAt:admin.firestore.FieldValue.serverTimestamp()});
-    }
-    return {ok:true,count:next.length};
+    return {ok:true,count:next.count,saved:next.state.saved,liked:next.state.liked};
   });
 });
 exports.sellerInteraction=functions.https.onCall(async(data,context)=>{
-  const uid=authenticatedMember(context); const target=data?.sellerId;
-  if(!validDocId(target)||target===uid||!['follow','rate'].includes(data?.action))throw badInput();
+  const uid=await authenticatedMember(context),target=data?.sellerId;
+  if(!market.validId(target)||target===uid||!['follow','rate'].includes(data?.action))throw badInput();
   if(data.action==='follow'&&typeof data.active!=='boolean')throw badInput();
   if(data.action==='rate'&&(!Number.isInteger(data.rating)||data.rating<1||data.rating>5))throw badInput();
-  const db=admin.firestore();const seller=db.collection('users').doc(target),actor=db.collection('users').doc(uid);
+  const db=admin.firestore(),seller=db.collection('users').doc(target),actor=db.collection('users').doc(uid);
   return db.runTransaction(async tx=>{
     const sellerSnap=await tx.get(seller); if(!sellerSnap.exists)throw new functions.https.HttpsError('not-found','Seller not found');
+    if((data.action==='rate'||data.active) && await eitherBlocked(db,uid,target,tx))throw new functions.https.HttpsError('permission-denied','Interaction unavailable');
     const sellerData=sellerSnap.data();
     if(data.action==='follow'){
       const f=seller.collection('followers').doc(uid),g=actor.collection('following').doc(target),previous=await tx.get(f);
       if(previous.exists===data.active)return {ok:true};
-      if(data.active){tx.set(f,{userId:uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});tx.set(g,{sellerId:target,createdAt:admin.firestore.FieldValue.serverTimestamp()});}
+      if(data.active){tx.set(f,{userId:uid,createdAt:FieldValue.serverTimestamp()});tx.set(g,{sellerId:target,createdAt:FieldValue.serverTimestamp()});}
       else{tx.delete(f);tx.delete(g);}
-      tx.update(seller,{followerCount:Math.max(0,(Number(sellerData.followerCount)||0)+(data.active?1:-1))});
+      const count=market.safeCounter(sellerData.followerCount);
+      if(!data.active&&count===0)throw new functions.https.HttpsError('failed-precondition','Follow count requires review');
+      tx.update(seller,{followerCount:count+(data.active?1:-1)});
     }else{
+      const contact=await tx.get(actor.collection('conversation_contacts').doc(target));
+      if(!market.canRate(contact.data()))throw new functions.https.HttpsError('failed-precondition','A two-way conversation is required before rating');
       const rate=seller.collection('seller_ratings').doc(uid),previous=await tx.get(rate),old=previous.exists?previous.data().rating:null;
-      const n=Math.max(0,Number(sellerData.sellerRatingCount)||0),avg=Number(sellerData.sellerRatingAvg)||0;
-      const count=old==null?n+1:Math.max(1,n);const total=old==null?avg*n+data.rating:avg*n-old+data.rating;
-      tx.set(rate,{userId:uid,rating:data.rating,updatedAt:admin.firestore.FieldValue.serverTimestamp()});tx.update(seller,{sellerRatingCount:count,sellerRatingAvg:Math.max(0,Math.min(5,total/count))});
+      if(old!==null&&(!Number.isInteger(old)||old<1||old>5))throw new functions.https.HttpsError('failed-precondition','Rating requires migration review');
+      const n=market.safeCounter(sellerData.sellerRatingCount),sum=sellerData.sellerRatingSum;
+      if(!Number.isSafeInteger(sum)&&n>0)throw new functions.https.HttpsError('failed-precondition','Ratings need migration');
+      const base=market.safeCounter(sum),count=old==null?n+1:n,total=base-(old||0)+data.rating;
+      if(count<1||total<count||total>count*5)throw new functions.https.HttpsError('failed-precondition','Ratings need migration');
+      tx.set(rate,{userId:uid,rating:data.rating,updatedAt:FieldValue.serverTimestamp()});
+      tx.set(actor.collection('rated_sellers').doc(target),{sellerId:target,rating:data.rating});
+      tx.update(seller,{sellerRatingCount:count,sellerRatingSum:total,sellerRatingAvg:total/count});
     }
     return {ok:true};
   });
+});
+exports.setUserBlock=functions.https.onCall(async(data,context)=>{
+  const uid=await authenticatedMember(context),target=data?.targetUserId;
+  if(!market.validId(target)||uid===target||typeof data.active!=='boolean')throw badInput();
+  const db=admin.firestore(),ref=blockRef(db,uid,target);
+  await db.runTransaction(async tx=>{const [profile,reverse]=await Promise.all([tx.get(db.collection('users').doc(target)),tx.get(blockRef(db,target,uid))]);
+    if(data.active&&!profile.exists)throw new functions.https.HttpsError('not-found','User not found');
+    if(data.active)tx.set(ref,{blockedAt:FieldValue.serverTimestamp(),targetUid:target});else tx.delete(ref);
+    for(const [a,b] of [[uid,target],[target,uid]]){const pair=db.collection('communication_blocks').doc(a).collection('peers').doc(b);if(data.active||reverse.exists)tx.set(pair,{targetUid:b});else tx.delete(pair);}
+  });
+  return {ok:true,active:data.active};
+});
+exports.submitModerationReport=functions.https.onCall(async(data,context)=>{
+  const uid=await authenticatedMember(context);let input;try{input=market.reportInput(data);}catch(e){throw badInput();}
+  const db=admin.firestore(),key=market.reportKey(uid,input),ref=db.collection('moderation_reports').doc(key),ownReport=db.collection('users').doc(uid).collection('reports').doc(key),day=market.utcDay(new Date()),limit=db.collection('users').doc(uid).collection('moderation_limits').doc(day);
+  return db.runTransaction(async tx=>{
+    const [prior,quota]=await Promise.all([tx.get(ref),tx.get(limit)]);
+    if(prior.exists)return {ok:true,reportId:key,duplicate:true};
+    if(market.safeCounter(quota.data()?.count)>=10)throw new functions.https.HttpsError('resource-exhausted','Daily report limit reached');
+    let subjectUserId;
+    if(input.kind==='listing'){
+      const item=await tx.get(db.collection(input.collection).doc(input.id));if(!item.exists)throw new functions.https.HttpsError('not-found','Listing not found');
+      subjectUserId=item.data()[input.collection==='products'?'sellerId':'ownerId'];
+    }else if(input.kind==='chat'){
+      const chat=await tx.get(db.collection('chats').doc(input.id));subjectUserId=privacy.otherParticipant(chat.data(),uid);
+      if(!subjectUserId)throw new functions.https.HttpsError('permission-denied','Chat membership required');
+    }else{
+      const user=await tx.get(db.collection('users').doc(input.id));if(!user.exists)throw new functions.https.HttpsError('not-found','User not found');subjectUserId=input.id;
+    }
+    if(!market.validId(subjectUserId)||subjectUserId===uid)throw new functions.https.HttpsError('invalid-argument','Invalid report target');
+    tx.set(ref,{...input,reporterUid:uid,subjectUserId,status:'open',createdAt:FieldValue.serverTimestamp()});
+    tx.set(ownReport,{kind:input.kind,status:'open',createdAt:FieldValue.serverTimestamp()});
+    tx.set(limit,{count:market.safeCounter(quota.data()?.count)+1});
+    return {ok:true,reportId:key,duplicate:false};
+  });
+});
+exports.reviewModerationReport=functions.https.onCall(async(data,context)=>{
+  const uid=await authenticatedMember(context);const db=admin.firestore();
+  const role=await db.collection('users').doc(uid).get();if(role.data()?.isAdmin!==true)throw new functions.https.HttpsError('permission-denied','Admin required');
+  if(!market.validId(data?.reportId)||!['resolved','dismissed','in_review'].includes(data?.status))throw badInput();
+  const ref=db.collection('moderation_reports').doc(data.reportId);
+  return db.runTransaction(async tx=>{const snap=await tx.get(ref);if(!snap.exists)throw new functions.https.HttpsError('not-found','Report not found');const record=snap.data();if(record.status===data.status)return{ok:true};tx.update(ref,{status:data.status,reviewedAt:FieldValue.serverTimestamp(),reviewedBy:uid});if(market.validId(record.reporterUid))tx.set(db.collection('users').doc(record.reporterUid).collection('reports').doc(data.reportId),{status:data.status},{merge:true});tx.set(ref.collection('audit').doc(),{status:data.status,actorUid:uid,createdAt:FieldValue.serverTimestamp()});return{ok:true};});
 });
