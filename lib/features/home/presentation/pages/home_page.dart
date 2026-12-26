@@ -95,41 +95,50 @@ class _HomePageState extends State<HomePage>
           const AccountPage(),
         ],
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex,
-        onTap: (index) {
+      bottomNavigationBar: NavigationBar(
+        height: 74,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        indicatorColor: Theme.of(context).colorScheme.primary.withValues(alpha: .14),
+        selectedIndex: _currentIndex,
+        onDestinationSelected: (index) {
           if (index == 2) {
-            // Show dialog for Product or Service upload
             _showUploadDialog(context);
-          } else {
-            setState(() {
-              _currentIndex = index;
-            });
-            _syncWeeklyStayTimer();
+            return;
           }
+          setState(() {
+            _currentIndex = index;
+          });
+          _syncWeeklyStayTimer();
         },
-        items: [
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.home),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home),
             label: l10n.discover,
           ),
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.card_giftcard),
-            label: 'اربح',
+          NavigationDestination(
+            icon: const Icon(Icons.card_giftcard_outlined),
+            selectedIcon: const Icon(Icons.card_giftcard),
+            label: _tr('اربح', 'Rewards'),
           ),
-          BottomNavigationBarItem(
-            icon: Icon(
-              Icons.add_circle,
-              size: 36,
+          NavigationDestination(
+            icon: Container(
+              width: 42, height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF97316),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: const Icon(Icons.add, size: 27, color: Color(0xFF14242A)),
             ),
-            label: '',
+            label: _tr('انشر', 'Publish'),
           ),
-          BottomNavigationBarItem(
+          NavigationDestination(
             icon: _buildMessagesTabIcon(currentUserId),
             label: _tr('الرسائل', 'Messages'),
           ),
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.person),
+          NavigationDestination(
+            icon: const Icon(Icons.person_outline),
+            selectedIcon: const Icon(Icons.person),
             label: l10n.account,
           ),
         ],
@@ -736,111 +745,59 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _buildDiscoverFilterBar() {
+    final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            SizedBox(
-              width: 145,
-              height: 32,
-              child: TextField(
-                controller: _searchController,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: _tr('بحث', 'Suchen'),
-                  hintStyle: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(context)
-                        .colorScheme
-                        .outline
-                        .withValues(alpha: 0.85),
-                  ),
-                  prefixIcon: Icon(
-                    Icons.search,
-                    size: 14,
-                    color: Theme.of(context).colorScheme.outline,
-                  ),
-                  prefixIconConstraints:
-                      const BoxConstraints(minWidth: 28, minHeight: 28),
-                  suffixIcon: _searchController.text.trim().isNotEmpty
-                      ? IconButton(
-                          icon: Icon(
-                            Icons.clear,
-                            size: 14,
-                            color: Theme.of(context).colorScheme.outline,
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 28,
-                            minHeight: 28,
-                          ),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() {});
-                          },
-                        )
-                      : null,
-                  isDense: true,
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    borderSide: BorderSide(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .outline
-                          .withValues(alpha: 0.85),
-                    ),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
-                  ),
-                ),
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _searchController,
+            onChanged: (_) => setState(() {}),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: _tr('ابحث عن منتج أو خدمة', 'Search products or services'),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _searchController.text.trim().isNotEmpty
+                ? IconButton(
+                    tooltip: _tr('مسح البحث', 'Clear search'),
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() {});
+                    },
+                  )
+                : null,
+              filled: true,
+              fillColor: colors.surface,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: colors.outlineVariant),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: colors.outlineVariant),
               ),
             ),
-            const SizedBox(width: 6),
-            _buildSmallFilterButton(
-              label: _typeFilterLabel(),
-              icon: Icons.widgets_outlined,
-              onTap: _pickTypeFilter,
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildSmallFilterButton(label: _typeFilterLabel(), icon: Icons.widgets_outlined, onTap: _pickTypeFilter),
+                const SizedBox(width: 8),
+                _buildSmallFilterButton(label: _cityFilterLabel(), icon: Icons.location_city_outlined, onTap: _pickCityFilter),
+                const SizedBox(width: 8),
+                _buildSmallFilterButton(label: _priceFilterLabel(), icon: Icons.attach_money, onTap: _pickPriceFilter),
+                const SizedBox(width: 8),
+                _buildSmallFilterButton(label: _tr('إعادة ضبط', 'Reset'), icon: Icons.restart_alt, onTap: _resetDiscoverFilters),
+              ],
             ),
-            const SizedBox(width: 6),
-            _buildSmallFilterButton(
-              label: _cityFilterLabel(),
-              icon: Icons.location_city_outlined,
-              onTap: _pickCityFilter,
-            ),
-            const SizedBox(width: 6),
-            _buildSmallFilterButton(
-              label: _priceFilterLabel(),
-              icon: Icons.attach_money,
-              onTap: _pickPriceFilter,
-            ),
-            const SizedBox(width: 6),
-            _buildSmallFilterButton(
-              label: _tr('إعادة ضبط', 'Reset'),
-              icon: Icons.restart_alt,
-              onTap: _resetDiscoverFilters,
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -853,7 +810,7 @@ class _HomePageState extends State<HomePage>
     return OutlinedButton.icon(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 32),
+        minimumSize: const Size(0, 40),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         visualDensity: VisualDensity.compact,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),

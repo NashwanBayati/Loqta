@@ -1,4 +1,4 @@
-name: Validate compatible web splash (no deployment)
+name: Validate compatible LOQTA web update (no deployment)
 on:
   pull_request:
     branches: [main]
@@ -12,6 +12,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: {channel: stable}
       - run: flutter pub get
+      - run: flutter test test/product_model_test.dart
       - run: flutter build web --release --base-href /Loqta/ --no-wasm-dry-run
       - name: Confirm exact artwork and no stale web startup source
         run: |
