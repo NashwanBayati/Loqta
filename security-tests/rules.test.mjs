@@ -31,6 +31,13 @@ test('wallet and role immutable for own user, normal profile editable',async()=>
 test('listing owner cannot forge ownership, GPS, engagement; anonymous cannot publish',async()=>{
  await assertSucceeds(updateDoc(doc(db('a'),'products/p'),{name:'Changed'}));await assertFails(updateDoc(doc(db('b'),'products/p'),{name:'Intrusion'}));await assertFails(updateDoc(doc(db('a'),'products/p'),{sellerId:'b'}));await assertFails(updateDoc(doc(db('a'),'products/p'),{locationLat:33.4}));await assertFails(updateDoc(doc(db('a'),'products/p'),{attributes:{locationLat:33.4}}));await assertFails(updateDoc(doc(db('a'),'products/p'),{likedBy:['b']}));await assertFails(setDoc(doc(ctx('g','anonymous').firestore(),'products/q'),{id:'q',sellerId:'g'}));await assertFails(setDoc(doc(db('b'),'public_products/q'),{ownerId:'a'}));
 });
+test('new service ads expose no private phone or age',async()=>{
+ const service={id:'s',ownerId:'a',title:'Synthetic service',contact:'',age:0,locationLat:null,locationLng:null};
+ await assertSucceeds(setDoc(doc(db('a'),'services/s'),service));
+ await assertFails(updateDoc(doc(db('a'),'services/s'),{contact:'not-public'}));
+ await assertFails(updateDoc(doc(db('a'),'services/s'),{age:25}));
+ await assertFails(setDoc(doc(db('b'),'services/s2'),{...service,id:'s2',ownerId:'b',contact:'not-public'}));
+});
 test('chat list scoped to membership and participants immutable',async()=>{
  await assertSucceeds(getDoc(doc(db('a'),'chats/c')));await assertFails(getDoc(doc(db('x'),'chats/c')));await assertFails(getDocs(collection(db('a'),'chats')));await assertSucceeds(getDocs(query(collection(db('a'),'chats'),where('participant_ids','array-contains','a'))));await assertFails(updateDoc(doc(db('a'),'chats/c'),{participant_ids:['a','x'],participant_id_2:'x'}));await assertFails(deleteDoc(doc(db('a'),'chats/c')));await assertSucceeds(updateDoc(doc(db('a'),'chats/c'),{hidden_by:['a']}));await assertFails(updateDoc(doc(db('a'),'chats/c'),{hidden_by:['b']}));
 });

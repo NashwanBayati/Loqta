@@ -53,8 +53,8 @@ service cloud.firestore {
     }
     match /services/{serviceId} {
       allow read: if true;
-      allow create: if member() && request.resource.data.ownerId == request.auth.uid && request.resource.data.id == serviceId && geoSafe(request.resource.data) && initialMetrics(request.resource.data);
-      allow update: if admin() || (member() && resource.data.ownerId == request.auth.uid && request.resource.data.ownerId == resource.data.ownerId && request.resource.data.get('id',serviceId) == resource.data.get('id',serviceId) && geoSafe(request.resource.data) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverListingFields()));
+      allow create: if member() && request.resource.data.ownerId == request.auth.uid && request.resource.data.id == serviceId && geoSafe(request.resource.data) && request.resource.data.get('contact','') == '' && request.resource.data.get('age',0) == 0 && initialMetrics(request.resource.data);
+      allow update: if admin() || (member() && resource.data.ownerId == request.auth.uid && request.resource.data.ownerId == resource.data.ownerId && request.resource.data.get('id',serviceId) == resource.data.get('id',serviceId) && geoSafe(request.resource.data) && request.resource.data.get('contact','') == '' && request.resource.data.get('age',0) == 0 && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverListingFields()));
       allow delete: if admin() || (member() && resource.data.ownerId == request.auth.uid);
     }
     match /deleted_products/{productId} {
