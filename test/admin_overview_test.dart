@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import '../lib/features/admin/data/admin_overview_repository.dart';
 import '../lib/features/admin/presentation/widgets/admin_overview_panel.dart';
 
@@ -29,6 +30,9 @@ Widget shell(
   void Function(AdminRecentListing)? onListing,
 }) =>
     MaterialApp(
+      locale: const Locale('ar'),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('ar'), Locale('en')],
       home: Directionality(
         textDirection: TextDirection.rtl,
         child: Scaffold(
@@ -122,5 +126,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('35'), findsOneWidget);
     expect(calls, 2);
+  });
+  testWidgets('dashboard switches to English and respects dark theme', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(),
+      home: Scaffold(body: AdminOverviewPanel(load: () async => fixture(),
+        onOpenListing: (_) {}, editorialAction: (_) => const Icon(Icons.star))),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Overview'), findsOneWidget);
+    expect(find.text('Includes guest accounts'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

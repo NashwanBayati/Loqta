@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'dart:math' as math;
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/models/product.dart';
 import '../../../../core/models/service.dart';
@@ -13,6 +12,7 @@ import '../../../../core/services/saved_location_store.dart';
 import '../../../../core/services/product_service.dart';
 import '../../../../core/services/product_cleanup_service.dart';
 import '../../../../core/services/discover_ranking_service.dart';
+import '../../../../core/services/post_engagement_service.dart';
 import '../../../../core/services/service_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
@@ -24,6 +24,7 @@ import '../widgets/discover_post_card.dart';
 import '../widgets/discover_quick_controls.dart';
 import '../../../../core/constants/iraq_governorates.dart';
 import '../widgets/admin_ad_banner.dart';
+import '../widgets/discover_price_filter.dart';
 import '../../../account/presentation/pages/account_page.dart';
 import '../../../chat/constants/chat_constants.dart';
 import '../../../chat/presentation/pages/chat_list_page.dart';
@@ -35,19 +36,6 @@ import '../../../coins/pages/coin_wallet_page.dart';
 import '../../../coins/pages/treasure_map_page.dart';
 import '../../../coins/widgets/treasure_island_widgets.dart';
 import '../../../../core/services/coin_service.dart';
-
-enum _DiscoverPriceFilter {
-  all,
-  under50,
-  between50And200,
-  above200,
-}
-
-enum _DiscoverTypeFilter {
-  both,
-  products,
-  services,
-}
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -68,14 +56,17 @@ class _HomePageState extends State<HomePage>
   late final Stream<List<Service>> _discoverServiceStream = _serviceService.streamServices();
   late ScrollController _scrollController;
   Timer? _weeklyStayTimer;
+  Future<void> _weeklyPresenceQueue = Future<void>.value();
+  CoinService? _weeklyPresenceService;
+  bool _weeklyHeartbeatPending = false;
   Duration _weeklyStayElapsed = Duration.zero;
   String _weeklyStayElapsedDayKey = '';
   String? _weeklyStayUserId;
-  String? _weeklyStayLoadingUserId;
   bool _isWeeklyStayClaiming = false;
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
-  _DiscoverTypeFilter _typeFilter = _DiscoverTypeFilter.both;
-  _DiscoverPriceFilter _priceFilter = _DiscoverPriceFilter.all;
+  DiscoverPriceRange? _priceFilter;
+  Timer? _discoverExpiryTimer;
+  DateTime? _nextDiscoverExpiry;
   String? _cityFilter;
   DiscoverShortcut _shortcut = DiscoverShortcut.all;
   bool _nearbySort = false;
@@ -432,10 +423,10 @@ class _HomePageState extends State<HomePage>
     final currentUserId = context.read<EnhancedAuthService>().user?.uid;
     final appUser = context.watch<EnhancedAuthService>().appUser;
     final ownPoint = _privateViewerUid == currentUserId ? _privateViewerPoint : null;
-    final location = DiscoverLocation.valid(ownPoint?.latitude, ownPoint?.longitude) ??
-    DiscoverLocation.valid(
-      appUser?.homeAddress1Lat, appUser?.homeAddress1Lng,
-    ) ?? DiscoverLocation.valid(appUser?.homeAddress2Lat, appUser?.homeAddress2Lng);
+    final location = currentUserId == null || context.read<EnhancedAuthService>().isGuest ? null :
+      (DiscoverLocation.valid(ownPoint?.latitude, ownPoint?.longitude) ??
+      DiscoverLocation.valid(appUser?.homeAddress1Lat, appUser?.homeAddress1Lng) ??
+      DiscoverLocation.valid(appUser?.homeAddress2Lat, appUser?.homeAddress2Lng));
     // A manually selected city takes precedence over a possibly distant saved address.
     // City-only mode intentionally does not invent a GPS position.
     final nearbyLocation = _nearbySort && _cityFilter == null ? location : null;
@@ -548,15 +539,15 @@ class _HomePageState extends State<HomePage>
                       ...products,
                     ];
 
+                    final filterNow = DateTime.now();
+                    _scheduleDiscoverExpiry(products, filterNow);
                     final filteredItems = combinedItems.where((item) {
+                      if (item is Product && item.isExpiredAt(filterNow)) return false;
                       if (!_matchesSearchFilter(item)) {
                         return false;
                       }
-                      if (!_matchesTypeFilter(item)) {
-                        return false;
-                      }
                       if (!_shortcut.matches(product: item is Product, category: item is Product ? item.category : null)) return false;
-                      if (!_matchesPriceFilter(item)) {
+                      if (_priceFilter != null && !_priceFilter!.matches(item)) {
                         return false;
                       }
                       if (!_matchesCityFilter(item)) {
@@ -637,7 +628,7 @@ class _HomePageState extends State<HomePage>
                                 items: filteredItems,
                                 itemBuilder: (context, item) => _buildDiscoverPostCard(
                                   context, item, currentUserId: currentUserId,
-                                  viewerLocation: viewerLocation,
+                                  viewerLocation: viewerLocation, compact: true,
                                 ),
                               ),
                             ),
@@ -733,6 +724,7 @@ class _HomePageState extends State<HomePage>
     Object item, {
     required String? currentUserId,
     required DiscoverLocation? viewerLocation,
+    bool compact = false,
   }) {
 
     if (item is Service) {
@@ -742,10 +734,10 @@ class _HomePageState extends State<HomePage>
           item.likedBy.contains(currentUserId);
       return DiscoverPostCard(
         service: item,
+        compact: compact,
         key: ValueKey('service:${item.id}'),
         distanceKm: viewerLocation?.distanceTo(item.locationLat, item.locationLng),
         onTap: () {
-          _incrementServiceViewCount(item.id);
           Navigator.push(
             context,
             MaterialPageRoute(
@@ -775,10 +767,10 @@ class _HomePageState extends State<HomePage>
         product.likedBy.contains(currentUserId);
     return DiscoverPostCard(
       product: product,
+      compact: compact,
       key: ValueKey('product:${product.id}'),
       distanceKm: viewerLocation?.distanceTo(product.locationLat, product.locationLng),
       onTap: () {
-        _incrementProductViewCount(product.id);
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -859,11 +851,7 @@ class _HomePageState extends State<HomePage>
   void _selectDiscoverShortcut(DiscoverShortcut shortcut) {
     setState(() {
       _shortcut = shortcut;
-      _typeFilter = shortcut == DiscoverShortcut.all
-          ? _DiscoverTypeFilter.both
-          : shortcut == DiscoverShortcut.services
-              ? _DiscoverTypeFilter.services
-              : _DiscoverTypeFilter.products;
+
     });
   }
 
@@ -910,11 +898,12 @@ class _HomePageState extends State<HomePage>
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _buildSmallFilterButton(label: _typeFilterLabel(), icon: Icons.widgets_outlined, onTap: _pickTypeFilter),
-                const SizedBox(width: 8),
                 _buildSmallFilterButton(label: _cityFilterLabel(), icon: Icons.location_city_outlined, onTap: _pickCityFilter),
                 const SizedBox(width: 8),
-                _buildSmallFilterButton(label: _priceFilterLabel(), icon: Icons.attach_money, onTap: _pickPriceFilter),
+                DiscoverPriceFilter(
+                  value: _priceFilter,
+                  onChanged: (value) => setState(() => _priceFilter = value),
+                ),
                 const SizedBox(width: 8),
                 _buildSmallFilterButton(label: _tr('إعادة ضبط', 'Reset'), icon: Icons.restart_alt, onTap: _resetDiscoverFilters),
                 const SizedBox(width: 8),
@@ -960,95 +949,12 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  String _typeFilterLabel() {
-    switch (_typeFilter) {
-      case _DiscoverTypeFilter.both:
-        return _tr('منتجات أو خدمات', 'Produkte oder Dienste');
-      case _DiscoverTypeFilter.products:
-        return _tr('النوع: منتجات', 'Typ: Produkte');
-      case _DiscoverTypeFilter.services:
-        return _tr('النوع: خدمات', 'Typ: Dienste');
-    }
-  }
-
   String _cityFilterLabel() {
     if (_cityFilter == null || _cityFilter!.isEmpty) {
-      return _tr('المدينة', 'Stadt');
+      return _tr('المدينة', 'City');
     }
     final display = _cityDisplayName(_cityFilter!);
-    return _tr('المدينة: $display', 'Stadt: $display');
-  }
-
-  String _priceFilterLabel() {
-    switch (_priceFilter) {
-      case _DiscoverPriceFilter.all:
-        return _tr('السعر', 'Preis');
-      case _DiscoverPriceFilter.under50:
-        return _tr('السعر < 50', 'Preis < 50');
-      case _DiscoverPriceFilter.between50And200:
-        return _tr('السعر 50-200', 'Preis 50-200');
-      case _DiscoverPriceFilter.above200:
-        return _tr('السعر > 200', 'Preis > 200');
-    }
-  }
-
-  Future<void> _pickTypeFilter() async {
-    final selected = await showMenu<_DiscoverTypeFilter>(
-      context: context,
-      position: const RelativeRect.fromLTRB(100, 160, 16, 0),
-      items: [
-        PopupMenuItem(
-          value: _DiscoverTypeFilter.both,
-          child: Text(_tr('منتجات أو خدمات', 'Produkte oder Dienste')),
-        ),
-        PopupMenuItem(
-          value: _DiscoverTypeFilter.products,
-          child: Text(_tr('منتجات فقط', 'Nur Produkte')),
-        ),
-        PopupMenuItem(
-          value: _DiscoverTypeFilter.services,
-          child: Text(_tr('خدمات فقط', 'Nur Dienste')),
-        ),
-      ],
-    );
-
-    if (selected == null) return;
-    setState(() {
-      _typeFilter = selected;
-      _shortcut = selected == _DiscoverTypeFilter.services
-          ? DiscoverShortcut.services
-          : DiscoverShortcut.all;
-    });
-  }
-
-  Future<void> _pickPriceFilter() async {
-    final selected = await showMenu<_DiscoverPriceFilter>(
-      context: context,
-      position: const RelativeRect.fromLTRB(210, 160, 16, 0),
-      items: [
-        PopupMenuItem(
-          value: _DiscoverPriceFilter.all,
-          child: Text(_tr('بدون حد للسعر', 'Kein Preislimit')),
-        ),
-        PopupMenuItem(
-          value: _DiscoverPriceFilter.under50,
-          child: Text(_tr('أقل من 50', 'Unter 50')),
-        ),
-        PopupMenuItem(
-          value: _DiscoverPriceFilter.between50And200,
-          child: Text(_tr('من 50 إلى 200', '50 bis 200')),
-        ),
-        PopupMenuItem(
-          value: _DiscoverPriceFilter.above200,
-          child: Text(_tr('أكثر من 200', 'Mehr als 200')),
-        ),
-      ],
-    );
-
-    if (selected == null) return;
-    setState(() {
-      _priceFilter = selected;
-    });
+    return _tr('المدينة: $display', 'City: $display');
   }
 
   Future<void> _pickCityFilter() async {
@@ -1098,7 +1004,7 @@ class _HomePageState extends State<HomePage>
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Text(
-                    _tr('اختر مدينة', 'Stadt wählen'),
+                    _tr('اختر مدينة', 'Choose city'),
                     style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.bold),
                   ),
@@ -1106,7 +1012,7 @@ class _HomePageState extends State<HomePage>
                 if (_cityFilter != null)
                   ListTile(
                     leading: const Icon(Icons.clear, color: Colors.red),
-                    title: Text(_tr('مسح التصفية', 'Filter löschen'),
+                    title: Text(_tr('مسح التصفية', 'Clear filter'),
                         style: const TextStyle(color: Colors.red)),
                     onTap: () => Navigator.pop(context, '__clear__'),
                   ),
@@ -1114,7 +1020,7 @@ class _HomePageState extends State<HomePage>
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
-                        _tr('لا توجد مدن متاحة', 'Keine Städte verfügbar')),
+                        _tr('لا توجد مدن متاحة', 'No cities available')),
                   ),
                 Expanded(
                   child: ListView.builder(
@@ -1150,49 +1056,6 @@ class _HomePageState extends State<HomePage>
         _cityFilter = result;
       }
     });
-  }
-
-  bool _matchesTypeFilter(Object item) {
-    switch (_typeFilter) {
-      case _DiscoverTypeFilter.both:
-        return true;
-      case _DiscoverTypeFilter.products:
-        return item is Product;
-      case _DiscoverTypeFilter.services:
-        return item is Service;
-    }
-  }
-
-  double? _itemPrice(Object item) {
-    if (item is Product) {
-      return item.price;
-    }
-    final salary = (item as Service).salary.trim();
-    if (salary.isEmpty) {
-      return null;
-    }
-    final numeric = salary.replaceAll(RegExp(r'[^0-9.]'), '');
-    return double.tryParse(numeric);
-  }
-
-  bool _matchesPriceFilter(Object item) {
-    if (_priceFilter == _DiscoverPriceFilter.all) {
-      return true;
-    }
-    final value = _itemPrice(item);
-    if (value == null) {
-      return false;
-    }
-    switch (_priceFilter) {
-      case _DiscoverPriceFilter.all:
-        return true;
-      case _DiscoverPriceFilter.under50:
-        return value < 50;
-      case _DiscoverPriceFilter.between50And200:
-        return value >= 50 && value <= 200;
-      case _DiscoverPriceFilter.above200:
-        return value > 200;
-    }
   }
 
   bool _matchesSearchFilter(Object item) {
@@ -1267,10 +1130,31 @@ class _HomePageState extends State<HomePage>
     return _normalizeCity(city) == selected;
   }
 
+  void _scheduleDiscoverExpiry(List<Product> products, DateTime now) {
+    DateTime? next;
+    for (final product in products) {
+      final expiry = product.expiresAt;
+      if (expiry != null && expiry.isAfter(now) &&
+          (next == null || expiry.isBefore(next))) {
+        next = expiry;
+      }
+    }
+    if (next == _nextDiscoverExpiry && (_discoverExpiryTimer?.isActive ?? false)) {
+      return;
+    }
+    _discoverExpiryTimer?.cancel();
+    _nextDiscoverExpiry = next;
+    if (next != null) {
+      _discoverExpiryTimer = Timer(next.difference(now), () {
+        _nextDiscoverExpiry = null;
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
   void _resetDiscoverFilters() {
     setState(() {
-      _typeFilter = _DiscoverTypeFilter.both;
-      _priceFilter = _DiscoverPriceFilter.all;
+      _priceFilter = null;
       _cityFilter = null;
       _shortcut = DiscoverShortcut.all;
       _nearbySort = false;
@@ -1309,6 +1193,7 @@ class _HomePageState extends State<HomePage>
   void dispose() {
     HomePage.switchTab.removeListener(_onSwitchTab);
     WidgetsBinding.instance.removeObserver(this);
+    _discoverExpiryTimer?.cancel();
     _stopWeeklyStayTimer(saveProgress: true);
     _searchController.dispose();
     _scrollController.dispose();
@@ -1349,49 +1234,56 @@ class _HomePageState extends State<HomePage>
 
   Future<void> _initCoins() async {
     final userId = context.read<EnhancedAuthService>().user?.uid;
-    if (userId == null) return;
     final coinService = context.read<CoinService>();
-    await coinService.initReferral(userId: userId);
+    if (userId == null || context.read<EnhancedAuthService>().isGuest) {
+      coinService.resetCoins();
+      return;
+    }
     await coinService.loadUserCoins(userId);
+    await coinService.initReferral(userId: userId);
     await coinService.tryDailyLoginReward(userId);
     await _loadWeeklyStayElapsed(userId);
   }
 
   Future<void> _loadWeeklyStayElapsed(String userId) async {
-    if (_weeklyStayUserId == userId || _weeklyStayLoadingUserId == userId) return;
-    _weeklyStayLoadingUserId = userId;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final todayKey = _todayKey(DateTime.now());
-      final storedDayKey = prefs.getString('weekly_stay_elapsed_day_$userId');
-      final storedSeconds = storedDayKey == todayKey
-          ? (prefs.getInt('weekly_stay_elapsed_seconds_$userId') ?? 0)
-          : 0;
-      if (!mounted || context.read<EnhancedAuthService>().user?.uid != userId ||
-          context.read<EnhancedAuthService>().isGuest) return;
+    if (!mounted || context.read<EnhancedAuthService>().user?.uid != userId ||
+        context.read<EnhancedAuthService>().isGuest) return;
+    if (_weeklyStayUserId != userId) {
+      _stopWeeklyStayTimer(saveProgress: true);
       setState(() {
         _weeklyStayUserId = userId;
-        _weeklyStayElapsedDayKey = todayKey;
-        _weeklyStayElapsed = Duration(seconds: storedSeconds.clamp(0, _weeklyStayTarget.inSeconds).toInt());
+        _weeklyStayElapsed = Duration.zero;
+        _weeklyStayElapsedDayKey = '';
       });
-      _syncWeeklyStayTimer();
-    } catch (error) {
-      debugPrint('Weekly reward progress unavailable: $error');
-    } finally {
-      if (_weeklyStayLoadingUserId == userId) _weeklyStayLoadingUserId = null;
     }
+    _weeklyPresenceService = context.read<CoinService>();
+    _syncWeeklyStayTimer();
   }
 
-  Future<void> _persistWeeklyStayElapsed() async {
-    // Capture the owner and values before awaiting disk I/O, so a sign-out or
-    // account switch cannot accidentally transfer elapsed time to another user.
-    final userId = _weeklyStayUserId;
-    if (userId == null) return;
-    final dayKey = _weeklyStayElapsedDayKey;
-    final seconds = _weeklyStayElapsed.inSeconds.clamp(0, _weeklyStayTarget.inSeconds).toInt();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('weekly_stay_elapsed_day_$userId', dayKey);
-    await prefs.setInt('weekly_stay_elapsed_seconds_$userId', seconds);
+  /// Send only a presence signal. The server measures time between requests,
+  /// caps long gaps, and returns the authoritative elapsed seconds.
+  void _queueWeeklyPresence(bool active) {
+    final uid = _weeklyStayUserId;
+    final service = _weeklyPresenceService;
+    if (uid == null || service == null) return;
+    if (active && _weeklyHeartbeatPending) return;
+    if (active) _weeklyHeartbeatPending = true;
+    _weeklyPresenceQueue = _weeklyPresenceQueue.catchError((_) {}).then((_) async {
+      try {
+        final reply = await service.heartbeatWeeklyStay(uid, active: active);
+        if (!mounted || reply == null || _weeklyStayUserId != uid ||
+            context.read<EnhancedAuthService>().user?.uid != uid) return;
+        setState(() {
+          _weeklyStayElapsedDayKey = reply.dayKey;
+          _weeklyStayElapsed = Duration(seconds: reply.seconds);
+        });
+        if (active && _weeklyStayElapsed >= _weeklyStayTarget) {
+          _stopWeeklyStayTimer(saveProgress: true);
+        }
+      } finally {
+        if (active) _weeklyHeartbeatPending = false;
+      }
+    });
   }
 
   void _syncWeeklyStayTimer() {
@@ -1404,9 +1296,7 @@ class _HomePageState extends State<HomePage>
     }
     if (_weeklyStayUserId != uid) {
       _stopWeeklyStayTimer(saveProgress: true);
-      if (_currentIndex == 1 && _weeklyStayLoadingUserId != uid) {
-        _loadWeeklyStayElapsed(uid);
-      }
+      if (_currentIndex == 1) _loadWeeklyStayElapsed(uid);
       return;
     }
     if (_refreshWeeklyStayForNewDay()) setState(() {});
@@ -1422,18 +1312,16 @@ class _HomePageState extends State<HomePage>
 
   bool _refreshWeeklyStayForNewDay() {
     final todayKey = _todayKey(DateTime.now());
-    if (_weeklyStayElapsedDayKey == todayKey) {
-      return false;
-    }
-    _weeklyStayElapsedDayKey = todayKey;
+    if (_weeklyStayElapsedDayKey.isEmpty || _weeklyStayElapsedDayKey == todayKey) return false;
+    _weeklyStayElapsedDayKey = '';
     _weeklyStayElapsed = Duration.zero;
-    _persistWeeklyStayElapsed();
     return true;
   }
 
   void _startWeeklyStayTimer() {
     if (_weeklyStayTimer != null) return;
-    _weeklyStayTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+    _queueWeeklyPresence(true);
+    _weeklyStayTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!mounted) return;
       final auth = context.read<EnhancedAuthService>();
       if (_currentIndex != 1 || _appLifecycleState != AppLifecycleState.resumed ||
@@ -1441,35 +1329,16 @@ class _HomePageState extends State<HomePage>
         _stopWeeklyStayTimer(saveProgress: true);
         return;
       }
-      if (_refreshWeeklyStayForNewDay()) {
-        setState(() {});
-      }
-
-      final nextElapsed = _weeklyStayElapsed + const Duration(seconds: 1);
-      if (nextElapsed >= _weeklyStayTarget) {
-        setState(() {
-          _weeklyStayElapsed = _weeklyStayTarget;
-        });
-        _persistWeeklyStayElapsed();
-        _stopWeeklyStayTimer(saveProgress: false);
-        return;
-      }
-
-      setState(() {
-        _weeklyStayElapsed = nextElapsed;
-      });
-      if (_weeklyStayElapsed.inSeconds % 15 == 0) {
-        _persistWeeklyStayElapsed();
-      }
+      if (_refreshWeeklyStayForNewDay()) setState(() {});
+      _queueWeeklyPresence(true);
     });
   }
 
   void _stopWeeklyStayTimer({required bool saveProgress}) {
+    final wasRunning = _weeklyStayTimer != null;
     _weeklyStayTimer?.cancel();
     _weeklyStayTimer = null;
-    if (saveProgress) {
-      _persistWeeklyStayElapsed();
-    }
+    if (wasRunning && saveProgress) _queueWeeklyPresence(false);
   }
 
   WeeklyStayPlanState _weeklyStayPlanStateFromUserData(
@@ -1573,9 +1442,7 @@ class _HomePageState extends State<HomePage>
   }
 
 
-  String _todayKey(DateTime value) {
-    return '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
-  }
+  String _todayKey(DateTime value) => coinDayKey(value);
 
   Future<void> _clearSellerLikeNotifications() async {
     final currentUserId = context.read<EnhancedAuthService>().user?.uid;
@@ -1585,6 +1452,7 @@ class _HomePageState extends State<HomePage>
         .collection('users')
         .doc(currentUserId)
         .collection('notifications')
+        .orderBy('createdAt', descending: true)
         .limit(100)
         .get();
 
@@ -1664,8 +1532,15 @@ class _HomePageState extends State<HomePage>
                   separatorBuilder: (_, __) => const Divider(height: 1),
                   itemBuilder: (context, index) {
                     final data = feedbackDocs[index].data();
-                    final message = (data['message'] as String?) ??
-                        _tr('إشعار جديد', 'New notification');
+                    final actor = data['actorName'] is String
+                        ? data['actorName'] as String : _tr('مستخدم', 'User');
+                    final message = switch (data['type']) {
+                      'post_like' => _tr('$actor أعجب بمنشورك', '$actor liked your post'),
+                      'seller_follow' => _tr('$actor بدأ بمتابعتك', '$actor started following you'),
+                      'seller_rating' => _tr('$actor قيّمك ${data['rating']} من 5',
+                          '$actor rated you ${data['rating']} out of 5'),
+                      _ => (data['message'] as String?) ?? _tr('إشعار جديد', 'New notification'),
+                    };
                     final rawTs = data['createdAt'];
                     final createdAt =
                         rawTs is Timestamp ? rawTs.toDate() : DateTime.now();
@@ -1729,329 +1604,53 @@ class _HomePageState extends State<HomePage>
     return _tr('منذ ${diff.inDays} يوم', '${diff.inDays} d ago');
   }
 
-  Future<void> _incrementProductViewCount(String productId) async {
-    try {
-      final ref =
-          FirebaseFirestore.instance.collection('products').doc(productId);
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(ref);
-        if (!snap.exists) return;
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final nextViews = ((data['viewCount'] as num?)?.toInt() ?? 0) + 1;
-        final likes = (data['likeCount'] as num?)?.toInt() ?? 0;
-        final savedCount = (data['savedBy'] as List?)?.length ?? 0;
-        final engagementScore = DiscoverRankingService.engagementScore(
-          viewCount: nextViews,
-          likeCount: likes,
-          savedCount: savedCount,
-        );
-        final discoverScore = _discoverScoreFromProductMap(
-          data,
-          engagementOverride: engagementScore,
-        );
-
-        tx.update(ref, {
-          'viewCount': nextViews,
-          'engagementScore': engagementScore,
-          'discoverScore': discoverScore,
-        });
-      });
-    } catch (e) {
-      print('Error incrementing product view count: $e');
-    }
-  }
-
-  Future<void> _incrementServiceViewCount(String serviceId) async {
-    try {
-      final ref =
-          FirebaseFirestore.instance.collection('services').doc(serviceId);
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(ref);
-        if (!snap.exists) return;
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final nextViews = ((data['viewCount'] as num?)?.toInt() ?? 0) + 1;
-        final likes = (data['likeCount'] as num?)?.toInt() ?? 0;
-        final savedCount = (data['savedBy'] as List?)?.length ?? 0;
-        final engagementScore = DiscoverRankingService.engagementScore(
-          viewCount: nextViews,
-          likeCount: likes,
-          savedCount: savedCount,
-        );
-        final discoverScore = _discoverScoreFromServiceMap(
-          data,
-          engagementOverride: engagementScore,
-        );
-
-        tx.update(ref, {
-          'viewCount': nextViews,
-          'engagementScore': engagementScore,
-          'discoverScore': discoverScore,
-        });
-      });
-    } catch (e) {
-      print('Error incrementing service view count: $e');
-    }
-  }
-
-  Future<bool> _toggleProductSaved(Product product, bool isFavorite) async {
+  Future<bool> _setPostEngagement({
+    required EngagementListingKind kind,
+    required String id,
+    required bool desired,
+    required bool like,
+  }) async {
     final auth = context.read<EnhancedAuthService>();
-    final userId = auth.user?.uid;
-    if (userId == null) return false;
-
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest || auth.user?.isAnonymous == true) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _tr('سجّل الدخول أولاً', 'Please sign in first'))));
+      return false;
+    }
     try {
-      final postRef =
-          FirebaseFirestore.instance.collection('products').doc(product.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) {
-          throw Exception('Post not found');
-        }
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final savedBy = List<String>.from(
-            data['savedBy'] as List? ?? data['likedBy'] as List? ?? const []);
-
-        var changed = false;
-        if (isFavorite && !savedBy.contains(userId)) {
-          savedBy.add(userId);
-          changed = true;
-        } else if (!isFavorite && savedBy.contains(userId)) {
-          savedBy.remove(userId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'savedBy': savedBy,
-          });
-        }
-      });
-      return true;
-    } catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('${_tr('تعذر حفظ الإعجاب', 'Failed to save like')}: $e')),
-      );
+      final service = PostEngagementService();
+      final result = like
+          ? await service.setLiked(kind, id, desired)
+          : await service.setSaved(kind, id, desired);
+      if (!mounted || context.read<EnhancedAuthService>().user?.uid != uid) return false;
+      if (kind == EngagementListingKind.product) {
+        context.read<ProductService>().applyEngagementResult(id, uid, result,
+          updateLike: like, updateSave: !like);
+      }
+      return (like ? result.liked : result.saved) == desired;
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        like ? _tr('تعذر حفظ الإعجاب', 'Failed to save like')
+             : _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))));
       return false;
     }
   }
 
-  Future<bool> _toggleProductLike(Product product, bool isLiked) async {
-    final auth = context.read<EnhancedAuthService>();
-    final likerId = auth.user?.uid;
-    if (likerId == null) return false;
+  Future<bool> _toggleProductSaved(Product product, bool desired) =>
+      _setPostEngagement(kind: EngagementListingKind.product, id: product.id,
+          desired: desired, like: false);
 
-    try {
-      final postRef =
-          FirebaseFirestore.instance.collection('products').doc(product.id);
+  Future<bool> _toggleProductLike(Product product, bool desired) =>
+      _setPostEngagement(kind: EngagementListingKind.product, id: product.id,
+          desired: desired, like: true);
 
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) {
-          throw Exception('Post not found');
-        }
+  Future<bool> _toggleServiceSaved(Service service, bool desired) =>
+      _setPostEngagement(kind: EngagementListingKind.service, id: service.id,
+          desired: desired, like: false);
 
-        final data = snap.data() ?? <String, dynamic>{};
-        final likedBy = List<String>.from(data['likedBy'] as List? ?? const []);
-        final ownerId = (data['sellerId'] as String?) ?? product.sellerId ?? '';
-        final likerName = auth.appUser?.name?.trim().isNotEmpty == true
-            ? auth.appUser!.name!.trim()
-            : (auth.user?.displayName?.trim().isNotEmpty == true
-                ? auth.user!.displayName!.trim()
-                : _tr('مستخدم', 'User'));
-
-        var changed = false;
-        if (isLiked && !likedBy.contains(likerId)) {
-          likedBy.add(likerId);
-          changed = true;
-        } else if (!isLiked && likedBy.contains(likerId)) {
-          likedBy.remove(likerId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'likedBy': likedBy,
-            'likeCount': likedBy.length,
-            'hasNewLikesForSeller': isLiked,
-            'engagementScore': DiscoverRankingService.engagementScore(
-              viewCount: (data['viewCount'] as num?)?.toInt() ?? 0,
-              likeCount: likedBy.length,
-              savedCount: (data['savedBy'] as List?)?.length ?? 0,
-            ),
-            'discoverScore': _discoverScoreFromProductMap(
-              data,
-              likeCountOverride: likedBy.length,
-            ),
-          });
-
-          if (isLiked && ownerId.isNotEmpty && ownerId != likerId) {
-            final notifRef = FirebaseFirestore.instance
-                .collection('users')
-                .doc(ownerId)
-                .collection('notifications')
-                .doc();
-
-            tx.set(notifRef, {
-              'type': 'post_like',
-              'message':
-                  '$likerName ${_tr('أعجب بمنشورك', 'hat dein Post gelikt')}',
-              'actorId': likerId,
-              'actorName': likerName,
-              'postId': product.id,
-              'postType': 'product',
-              'postTitle': product.name,
-              'isRead': false,
-              'createdAt': FieldValue.serverTimestamp(),
-            });
-          }
-        }
-      });
-      return true;
-    } catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('${_tr('تعذر حفظ الإعجاب', 'Failed to save like')}: $e')),
-      );
-      return false;
-    }
-  }
-
-  Future<bool> _toggleServiceSaved(Service service, bool isFavorite) async {
-    final auth = context.read<EnhancedAuthService>();
-    final userId = auth.user?.uid;
-    if (userId == null) return false;
-
-    try {
-      final postRef =
-          FirebaseFirestore.instance.collection('services').doc(service.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) {
-          throw Exception('Service not found');
-        }
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final savedBy = List<String>.from(
-            data['savedBy'] as List? ?? data['likedBy'] as List? ?? const []);
-
-        var changed = false;
-        if (isFavorite && !savedBy.contains(userId)) {
-          savedBy.add(userId);
-          changed = true;
-        } else if (!isFavorite && savedBy.contains(userId)) {
-          savedBy.remove(userId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'savedBy': savedBy,
-          });
-        }
-      });
-      return true;
-    } catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('${_tr('تعذر حفظ العنصر', 'Failed to save item')}: $e')),
-      );
-      return false;
-    }
-  }
-
-  Future<bool> _toggleServiceLike(Service service, bool isLiked) async {
-    final auth = context.read<EnhancedAuthService>();
-    final likerId = auth.user?.uid;
-    if (likerId == null) return false;
-
-    try {
-      final postRef =
-          FirebaseFirestore.instance.collection('services').doc(service.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) {
-          throw Exception('Service not found');
-        }
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final likedBy = List<String>.from(data['likedBy'] as List? ?? const []);
-        final ownerId = (data['ownerId'] as String?) ?? service.ownerId;
-        final likerName = auth.appUser?.name?.trim().isNotEmpty == true
-            ? auth.appUser!.name!.trim()
-            : (auth.user?.displayName?.trim().isNotEmpty == true
-                ? auth.user!.displayName!.trim()
-                : _tr('مستخدم', 'User'));
-
-        var changed = false;
-        if (isLiked && !likedBy.contains(likerId)) {
-          likedBy.add(likerId);
-          changed = true;
-        } else if (!isLiked && likedBy.contains(likerId)) {
-          likedBy.remove(likerId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'likedBy': likedBy,
-            'likeCount': likedBy.length,
-            'hasNewLikesForSeller': isLiked,
-            'engagementScore': DiscoverRankingService.engagementScore(
-              viewCount: (data['viewCount'] as num?)?.toInt() ?? 0,
-              likeCount: likedBy.length,
-              savedCount: (data['savedBy'] as List?)?.length ?? 0,
-            ),
-            'discoverScore': _discoverScoreFromServiceMap(
-              data,
-              likeCountOverride: likedBy.length,
-            ),
-          });
-
-          if (isLiked && ownerId.isNotEmpty && ownerId != likerId) {
-            final notifRef = FirebaseFirestore.instance
-                .collection('users')
-                .doc(ownerId)
-                .collection('notifications')
-                .doc();
-
-            tx.set(notifRef, {
-              'type': 'post_like',
-              'message':
-                  '$likerName ${_tr('أعجب بمنشورك', 'hat dein Post gelikt')}',
-              'actorId': likerId,
-              'actorName': likerName,
-              'postId': service.id,
-              'postType': 'service',
-              'postTitle': service.title,
-              'isRead': false,
-              'createdAt': FieldValue.serverTimestamp(),
-            });
-          }
-        }
-      });
-      return true;
-    } catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('${_tr('تعذر حفظ الإعجاب', 'Failed to save like')}: $e')),
-      );
-      return false;
-    }
-  }
+  Future<bool> _toggleServiceLike(Service service, bool desired) =>
+      _setPostEngagement(kind: EngagementListingKind.service, id: service.id,
+          desired: desired, like: true);
 
   Future<void> _showUploadDialog(BuildContext context) async {
     final authService = context.read<EnhancedAuthService>();
@@ -2086,8 +1685,6 @@ class _HomePageState extends State<HomePage>
   }
 
   double _productDiscoverScore(Product product) {
-    if (product.discoverScore > 0) return product.discoverScore;
-
     final freshness = DiscoverRankingService.freshnessScore(
       product.createdAt ?? DateTime.now(),
     );
@@ -2112,7 +1709,7 @@ class _HomePageState extends State<HomePage>
     );
 
     return DiscoverRankingService.discoverScore(
-      relevance: product.relevanceScore,
+      relevance: 50,
       freshness: freshness,
       quality: quality,
       engagement: engagement,
@@ -2121,8 +1718,6 @@ class _HomePageState extends State<HomePage>
   }
 
   double _serviceDiscoverScore(Service service) {
-    if (service.discoverScore > 0) return service.discoverScore;
-
     final freshness = DiscoverRankingService.freshnessScore(service.postedAt);
     final quality = DiscoverRankingService.qualityScore(
       imageCount: service.images.length,
@@ -2137,111 +1732,12 @@ class _HomePageState extends State<HomePage>
     );
 
     return DiscoverRankingService.discoverScore(
-      relevance: service.relevanceScore,
+      relevance: 50,
       freshness: freshness,
       quality: quality,
       engagement: engagement,
-      rating: service.ratingScore,
+      rating: DiscoverRankingService.ratingScore(ratingAvg: 0, reviewCount: 0),
     );
   }
 
-  double _discoverScoreFromProductMap(
-    Map<String, dynamic> data, {
-    int? likeCountOverride,
-    double? engagementOverride,
-  }) {
-    final createdAtRaw = data['createdAt'];
-    final createdAt = createdAtRaw is Timestamp
-        ? createdAtRaw.toDate()
-        : (createdAtRaw is String
-            ? DateTime.tryParse(createdAtRaw) ?? DateTime.now()
-            : DateTime.now());
-    final description = (data['description'] as String?) ?? '';
-    final images = (data['images'] as List?)?.length ?? 0;
-    final imageUrl = (data['imageUrl'] as String?) ?? '';
-    final city = (data['city'] as String?) ?? '';
-    final brand = (data['brand'] as String?) ?? '';
-    final attributes = data['attributes'] as Map<String, dynamic>?;
-    final rating = (data['rating'] as num?)?.toDouble() ?? 0;
-    final reviewCount = (data['reviewCount'] as num?)?.toInt() ?? 0;
-    final viewCount = (data['viewCount'] as num?)?.toInt() ?? 0;
-    final likeCount =
-        likeCountOverride ?? (data['likeCount'] as num?)?.toInt() ?? 0;
-    final savedCount = (data['savedBy'] as List?)?.length ?? 0;
-
-    final freshness = DiscoverRankingService.freshnessScore(createdAt);
-    final quality = DiscoverRankingService.qualityScore(
-      imageCount: images > 0 ? images : (imageUrl.isNotEmpty ? 1 : 0),
-      description: description,
-      hasCity: city.trim().isNotEmpty,
-      hasBrandOrName: brand.trim().isNotEmpty,
-      filledAttributes:
-          DiscoverRankingService.countFilledAttributes(attributes),
-    );
-    final engagement = engagementOverride ??
-        DiscoverRankingService.engagementScore(
-          viewCount: viewCount,
-          likeCount: likeCount,
-          savedCount: savedCount,
-        );
-    final ratingScore = DiscoverRankingService.ratingScore(
-      ratingAvg: rating,
-      reviewCount: reviewCount,
-    );
-    final relevance = (data['relevanceScore'] as num?)?.toDouble() ?? 50;
-
-    return DiscoverRankingService.discoverScore(
-      relevance: relevance,
-      freshness: freshness,
-      quality: quality,
-      engagement: engagement,
-      rating: ratingScore,
-    );
-  }
-
-  double _discoverScoreFromServiceMap(
-    Map<String, dynamic> data, {
-    int? likeCountOverride,
-    double? engagementOverride,
-  }) {
-    final postedAtRaw = data['postedAt'];
-    final postedAt = postedAtRaw is Timestamp
-        ? postedAtRaw.toDate()
-        : (postedAtRaw is String
-            ? DateTime.tryParse(postedAtRaw) ?? DateTime.now()
-            : DateTime.now());
-    final description = (data['description'] as String?) ?? '';
-    final images = (data['images'] as List?)?.length ?? 0;
-    final city = (data['city'] as String?) ?? '';
-    final name = (data['name'] as String?) ?? '';
-    final viewCount = (data['viewCount'] as num?)?.toInt() ?? 0;
-    final likeCount =
-        likeCountOverride ?? (data['likeCount'] as num?)?.toInt() ?? 0;
-    final savedCount = (data['savedBy'] as List?)?.length ?? 0;
-    final relevance = (data['relevanceScore'] as num?)?.toDouble() ?? 50;
-
-    final freshness = DiscoverRankingService.freshnessScore(postedAt);
-    final quality = DiscoverRankingService.qualityScore(
-      imageCount: images,
-      description: description,
-      hasCity: city.trim().isNotEmpty,
-      hasBrandOrName: name.trim().isNotEmpty,
-    );
-    final engagement = engagementOverride ??
-        DiscoverRankingService.engagementScore(
-          viewCount: viewCount,
-          likeCount: likeCount,
-          savedCount: savedCount,
-        );
-    final rating = (data['ratingScore'] as num?)?.toDouble() ?? 0;
-
-    return DiscoverRankingService.discoverScore(
-      relevance: relevance,
-      freshness: freshness,
-      quality: quality,
-      engagement: engagement,
-      rating: rating,
-    );
-  }
 }
-

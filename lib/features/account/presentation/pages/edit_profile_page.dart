@@ -25,7 +25,6 @@ class EditProfilePage extends StatefulWidget {
 
 class _EditProfilePageState extends State<EditProfilePage> {
   bool _hasWhatsApp = false;
-  bool _showPhoneNumber = false;
   SavedWhatsAppContact? _whatsapp;
   bool _whatsappBusy = false;
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
@@ -130,7 +129,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('Profilbild auswählen'),
+          title: Text(_tr('اختر الصورة الشخصية', 'Choose profile picture')),
           content: SizedBox(
             width: 300,
             height: 300,
@@ -226,7 +225,6 @@ class _EditProfilePageState extends State<EditProfilePage> {
           firebaseUser?.phoneNumber ?? appUser?.phoneNumber ?? '';
       _currentPhotoUrl = firebaseUser?.photoURL ?? appUser?.profileImageUrl;
       _hasWhatsApp = appUser?.hasWhatsApp ?? false;
-      _showPhoneNumber = appUser?.showPhoneNumber ?? false;
     });
   }
 
@@ -325,6 +323,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 controller: _emailController,
                 label: l10n.email,
                 isRequired: false,
+                readOnly: true,
                 keyboardType: TextInputType.emailAddress,
                 validator: (value) {
                   if (value != null &&
@@ -348,19 +347,9 @@ class _EditProfilePageState extends State<EditProfilePage> {
               const SizedBox(height: 12),
               _whatsappTile(),
               const SizedBox(height: 8),
-              Row(
-                children: [
-                  Checkbox(
-                    value: _showPhoneNumber,
-                    onChanged: (val) {
-                      setState(() {
-                        _showPhoneNumber = val ?? false;
-                      });
-                    },
-                  ),
-                  Text(l10n.phoneVisibleLabel),
-                ],
-              ),
+              Text(_tr('رقم الهاتف والبريد خاصان. يمكنك مشاركة رقم واتساب بإذن منك داخل المحادثة.',
+                'Phone and email are private. You can share your WhatsApp number by choice in a chat.'),
+                style: Theme.of(context).textTheme.bodySmall),
               const SizedBox(height: 16),
 
               // Date of Birth
@@ -503,7 +492,7 @@ class _EditProfilePageState extends State<EditProfilePage> {
           profileImageUrl: _selectedImagePath ?? _currentPhotoUrl,
           updatedAt: DateTime.now(),
           hasWhatsApp: _hasWhatsApp,
-          showPhoneNumber: _showPhoneNumber,
+          showPhoneNumber: false,
         );
         await authService.updateUserProfile(updated);
       }

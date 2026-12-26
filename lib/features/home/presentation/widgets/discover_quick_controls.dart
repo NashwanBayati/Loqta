@@ -7,10 +7,11 @@ import '../../../../core/constants/iraq_governorates.dart';
 /// Keys match the existing product upload form; Services is the listing type.
 enum DiscoverShortcut {
   all(null, Icons.grid_view_rounded, 'الكل', 'All'),
+  products(null, Icons.shopping_bag_outlined, 'المنتجات', 'Products'),
+  services(null, Icons.build_outlined, 'الخدمات', 'Services'),
   electronics('electronics', Icons.devices_outlined, 'إلكترونيات', 'Electronics'),
   cars('cars', Icons.directions_car_outlined, 'سيارات', 'Cars'),
   home('home', Icons.chair_outlined, 'منزل', 'Home'),
-  services(null, Icons.build_outlined, 'خدمات', 'Services'),
   clothes('clothes', Icons.checkroom_outlined, 'ملابس', 'Clothes'),
   houses('houses', Icons.apartment_outlined, 'عقارات', 'Real Estate'),
   other('other', Icons.category_outlined, 'أخرى', 'Other');
@@ -23,6 +24,7 @@ enum DiscoverShortcut {
   bool matches({required bool product, String? category}) {
     if (this == all) return true;
     if (this == services) return !product;
+    if (this == products) return product;
     return product && category?.trim().toLowerCase() == productCategory;
   }
 }

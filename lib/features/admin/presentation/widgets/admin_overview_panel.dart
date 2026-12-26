@@ -2,13 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import '../../data/admin_overview_repository.dart';
+import '../../../moderation/presentation/moderation_actions.dart';
 
 const _teal = Color(0xFF0C6476);
-const _ink = Color(0xFF12313D);
 const _orange = Color(0xFFF97316);
-const _muted = Color(0xFF627C87);
-const _border = Color(0xFFDCE7E9);
-const _surface = Color(0xFFF4F8F8);
 
 class AdminOverviewPanel extends StatefulWidget {
   const AdminOverviewPanel({
@@ -29,6 +26,14 @@ class AdminOverviewPanel extends StatefulWidget {
 class AdminOverviewPanelState extends State<AdminOverviewPanel>
     with AutomaticKeepAliveClientMixin {
   late Future<AdminOverviewData> _data;
+  String _tr(String ar, String en) => modTr(context, ar, en);
+  bool get _dark => Theme.of(context).brightness == Brightness.dark;
+  Color get _ink => _dark ? Theme.of(context).colorScheme.onSurface : const Color(0xFF12313D);
+  Color get _muted => _dark ? Theme.of(context).colorScheme.onSurfaceVariant : const Color(0xFF627C87);
+  Color get _border => _dark ? Theme.of(context).colorScheme.outlineVariant : const Color(0xFFDCE7E9);
+  Color get _surface => _dark ? Theme.of(context).colorScheme.surface : const Color(0xFFF4F8F8);
+  Color get _cardColor => Theme.of(context).colorScheme.surface;
+  Color get _tealText => _dark ? const Color(0xFF75D9E7) : _teal;
   @override
   bool get wantKeepAlive => true;
 
@@ -71,16 +76,16 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                         child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('نظرة عامة',
+                        Text(_tr('نظرة عامة', 'Overview'),
                             style: TextStyle(
                                 fontWeight: FontWeight.w900,
                                 fontSize: 24,
                                 color: _ink)),
-                        Text('مؤشرات التسجيل والنشر',
+                        Text(_tr('مؤشرات التسجيل والنشر', 'Registration and publishing activity'),
                             style: TextStyle(color: _muted)),
                       ],
                     )),
@@ -88,11 +93,11 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
                       key: const ValueKey('admin-overview-refresh'),
                       onPressed: loading ? null : refresh,
                       icon: const Icon(Icons.refresh, size: 18),
-                      label: const Text('آخر ٧ أيام'),
+                      label: Text(_tr('آخر ٧ أيام', 'Last 7 days')),
                       style: OutlinedButton.styleFrom(
-                          foregroundColor: _teal,
-                          backgroundColor: Colors.white,
-                          side: const BorderSide(color: _border)),
+                          foregroundColor: _tealText,
+                          backgroundColor: _cardColor,
+                          side: BorderSide(color: _border)),
                     ),
                   ],
                 ),
@@ -106,20 +111,20 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
                     child: Column(children: [
                       const Icon(Icons.cloud_off_outlined, color: _orange),
                       const SizedBox(height: 6),
-                      const Text(
-                          'تعذر تحميل الإحصائيات من Firebase. تحقق من الاتصال والصلاحيات.',
+                      Text(
+                          _tr('تعذر تحميل الإحصائيات من Firebase. تحقق من الاتصال والصلاحيات.', 'Could not load statistics. Check your connection and permissions.'),
                           textAlign: TextAlign.center),
                       TextButton(
                           onPressed: refresh,
-                          child: const Text('أعد المحاولة')),
+                          child: Text(_tr('أعد المحاولة', 'Retry'))),
                     ]),
                   )),
                 if (data != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Text(
-                      '${AdminWeek.dateLabel(data.week.starts.first)} – ${AdminWeek.dateLabel(data.week.asOf)} • توقيت بغداد',
-                      style: const TextStyle(color: _muted, fontSize: 12),
+                      '${AdminWeek.dateLabel(data.week.starts.first)} – ${AdminWeek.dateLabel(data.week.asOf)} • ${_tr('توقيت بغداد','Baghdad time')}',
+                      style: TextStyle(color: _muted, fontSize: 12),
                     ),
                   ),
                 const SizedBox(height: 6),
@@ -128,49 +133,49 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
                   final width =
                       (constraints.maxWidth - 10 * (columns - 1)) / columns;
                   return Wrap(spacing: 10, runSpacing: 10, children: [
-                    _metric(width, 'حسابات جديدة', data?.users,
-                        Icons.people_outline, _teal, 'تشمل حسابات الضيوف'),
+                    _metric(width, _tr('حسابات جديدة', 'New accounts'), data?.users,
+                        Icons.people_outline, _tealText, _tr('تشمل حسابات الضيوف', 'Includes guest accounts')),
                     _metric(
                         width,
-                        'منشورات جديدة',
+                        _tr('منشورات جديدة', 'New listings'),
                         data?.posts,
                         Icons.article_outlined,
                         _orange,
                         data == null
-                            ? 'منتجات وخدمات'
-                            : '${data.products} منتج · ${data.services} خدمة'),
+                            ? _tr('منتجات وخدمات', 'Products and services')
+                            : _tr('${data.products} منتج · ${data.services} خدمة', '${data.products} products · ${data.services} services')),
                   ]);
                 }),
                 const SizedBox(height: 12),
                 if (data != null) _activityChart(data),
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(vertical: 10),
                   child: Text(
-                      'الأرقام للسجلات الموجودة ذات تاريخ موثّق في Firebase، ولا تشمل المحذوفة أو تقيس المستخدمين النشطين حالياً.',
+                      _tr('الأرقام للسجلات الموجودة ذات تاريخ موثّق في Firebase، ولا تشمل المحذوفة أو تقيس المستخدمين النشطين حالياً.', 'Counts use dated Firebase records, excluding deleted records; this is not an active-user count.'),
                       style: TextStyle(fontSize: 12, color: _muted)),
                 ),
-                const _Heading('آخر المنشورات'),
+                _Heading(_tr('آخر المنشورات', 'Recent listings')),
                 const SizedBox(height: 8),
                 if (data == null)
                   _card(Padding(
                       padding: const EdgeInsets.all(18),
                       child: Text(
-                          loading ? 'جاري التحميل...' : 'البيانات غير متاحة',
-                          style: const TextStyle(color: _muted))))
+                          loading ? _tr('جاري التحميل...', 'Loading...') : _tr('البيانات غير متاحة', 'Data unavailable'),
+                          style: TextStyle(color: _muted))))
                 else if (data.recent.isEmpty)
-                  _card(const Padding(
+                  _card(Padding(
                       padding: EdgeInsets.all(18),
-                      child: Text('لا توجد منشورات مؤرخة في هذه الفترة.')))
+                      child: Text(_tr('لا توجد منشورات مؤرخة في هذه الفترة.', 'No dated listings during this period.'))))
                 else
                   _card(Column(children: [
                     for (int i = 0; i < data.recent.length; i++) ...[
-                      if (i > 0) const Divider(height: 1, color: _border),
+                      if (i > 0) Divider(height: 1, color: _border),
                       _listing(data.recent[i]),
                     ],
                   ])),
                 const SizedBox(height: 10),
-                const Text(
-                    'للترشيحات: افتح المنشور أو استخدم زر النجوم بجانب أحدث المنشورات لتحديد مدّة عرضه.',
+                Text(
+                    _tr('للترشيحات: افتح المنشور أو استخدم زر النجوم بجانب أحدث المنشورات لتحديد مدّة عرضه.', 'To feature a listing, open it or select the star next to a recent listing.'),
                     style: TextStyle(color: _muted, fontSize: 12)),
               ],
             );
@@ -181,10 +186,10 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
   }
 
   Widget _card(Widget child) => Material(
-        color: Colors.white,
+        color: _cardColor,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
-          side: const BorderSide(color: _border),
+          side: BorderSide(color: _border),
         ),
         clipBehavior: Clip.antiAlias,
         child: child,
@@ -208,7 +213,7 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
                 const SizedBox(width: 6),
                 Expanded(
                     child: Text(title,
-                        style: const TextStyle(
+                        style: TextStyle(
                             fontWeight: FontWeight.w700,
                             color: _muted,
                             fontSize: 12))),
@@ -216,10 +221,10 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
               const SizedBox(height: 6),
               Text(number?.toString() ?? '—',
                   key: ValueKey('admin-metric-$title'),
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 30, fontWeight: FontWeight.w900, color: _ink)),
               Text(caption,
-                  style: const TextStyle(fontSize: 11, color: _muted)),
+                  style: TextStyle(fontSize: 11, color: _muted)),
             ]),
           )));
 
@@ -240,17 +245,17 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
     return _card(Padding(
       padding: const EdgeInsets.all(14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const _Heading('النشاط خلال الأسبوع'),
+        _Heading(_tr('النشاط خلال الأسبوع', 'Weekly activity')),
         const SizedBox(height: 16),
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           for (final day in data.days)
             Expanded(
                 child: Tooltip(
               message:
-                  '${AdminWeek.dateLabel(day.startsAt)}: ${day.users} حساب · ${day.posts} منشور',
+                  _tr('${AdminWeek.dateLabel(day.startsAt)}: ${day.users} حساب · ${day.posts} منشور', '${AdminWeek.dateLabel(day.startsAt)}: ${day.users} accounts · ${day.posts} listings'),
               child: Semantics(
                 label:
-                    '${AdminWeek.dateLabel(day.startsAt)}: ${day.users} حساب، ${day.posts} منشور',
+                    _tr('${AdminWeek.dateLabel(day.startsAt)}: ${day.users} حساب، ${day.posts} منشور', '${AdminWeek.dateLabel(day.startsAt)}: ${day.users} accounts, ${day.posts} listings'),
                 child: Column(children: [
                   SizedBox(
                       height: 98,
@@ -258,18 +263,18 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
                         bar(day.users, _teal),
                         bar(day.posts, _orange)
                       ])),
-                  const Divider(height: 1, color: _border),
+                  Divider(height: 1, color: _border),
                   const SizedBox(height: 5),
                   Text(AdminWeek.dateLabel(day.startsAt),
-                      style: const TextStyle(color: _muted, fontSize: 10)),
+                      style: TextStyle(color: _muted, fontSize: 10)),
                 ]),
               ),
             )),
         ]),
         const SizedBox(height: 10),
-        const Wrap(spacing: 16, runSpacing: 8, children: [
-          _Legend(_teal, 'حسابات جديدة'),
-          _Legend(_orange, 'منشورات جديدة'),
+        Wrap(spacing: 16, runSpacing: 8, children: [
+          _Legend(_teal, _tr('حسابات جديدة', 'New accounts')),
+          _Legend(_orange, _tr('منشورات جديدة', 'New listings')),
         ]),
       ]),
     ));
@@ -280,7 +285,7 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
     final fallback = Container(
         color: _teal.withOpacity(.10),
         child: Icon(product ? Icons.inventory_2_outlined : Icons.work_outline,
-            color: _teal));
+            color: _tealText));
     return ListTile(
       leading: ClipRRect(
           borderRadius: BorderRadius.circular(10),
@@ -295,12 +300,12 @@ class AdminOverviewPanelState extends State<AdminOverviewPanel>
       title: Text(item.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontWeight: FontWeight.w700, color: _ink)),
+          style: TextStyle(fontWeight: FontWeight.w700, color: _ink)),
       subtitle: Text(
-          '${product ? 'منتج' : 'خدمة'} · ${AdminWeek.dateLabel(item.date)}${item.city.isEmpty ? '' : ' · ${item.city}'}',
+          '${product ? _tr('منتج', 'Product') : _tr('خدمة', 'Service')} · ${AdminWeek.dateLabel(item.date)}${item.city.isEmpty ? '' : ' · ${item.city}'}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: _muted, fontSize: 12)),
+          style: TextStyle(color: _muted, fontSize: 12)),
       trailing: widget.editorialAction(item),
       onTap: () => widget.onOpenListing(item),
     );
@@ -312,8 +317,8 @@ class _Heading extends StatelessWidget {
   final String title;
   @override
   Widget build(BuildContext context) => Text(title,
-      style: const TextStyle(
-          fontWeight: FontWeight.w900, fontSize: 18, color: _ink));
+      style: TextStyle(
+          fontWeight: FontWeight.w900, fontSize: 18, color: Theme.of(context).colorScheme.onSurface));
 }
 
 class _Legend extends StatelessWidget {
@@ -329,6 +334,6 @@ class _Legend extends StatelessWidget {
             decoration: BoxDecoration(
                 color: color, borderRadius: BorderRadius.circular(3))),
         const SizedBox(width: 5),
-        Text(label, style: const TextStyle(fontSize: 11, color: _muted)),
+        Text(label, style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
       ]);
 }

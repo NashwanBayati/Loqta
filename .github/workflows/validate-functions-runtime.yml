@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'functions/**'
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - 'firebase.backend.emulator.json'
       - '.github/workflows/validate-functions-runtime.yml'
 permissions:
   contents: read
@@ -24,3 +27,24 @@ jobs:
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - run: node --check index.js
       - run: node test/runtime-smoke.cjs
+      - run: node --test test/chat-notification-target.test.cjs test/public_profiles.test.js
+
+
+  backend-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - run: npm ci --prefix functions --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Run trusted backend tests with synthetic accounts only
+        run: |
+          npx --yes --package=firebase-tools@16.0.1 --package=eventsource-parser@3.1.1 -- firebase emulators:exec --project demo-loqta-editorial --config firebase.backend.emulator.json --only firestore "node --test --test-concurrency=1 functions/test/*.test.cjs functions/test/*.test.js functions/test/*.emulator.cjs"

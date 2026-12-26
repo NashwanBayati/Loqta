@@ -6,6 +6,8 @@ import '../../../../core/models/product.dart';
 import '../../../../core/models/service.dart';
 import '../../../../core/providers/firebase_provider.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/services/post_engagement_service.dart';
+import '../../../../core/services/product_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../l10n/app_localizations.dart';
@@ -170,8 +172,8 @@ class _SavedItemsPageState extends State<SavedItemsPage>
         final products = snapshot.data!.docs.map((doc) {
           final data = {...doc.data(), 'id': doc.id};
           final product = Product.fromJson(data);
-          // Mark as favorite since it's in the liked list
           product.isFavorite = true;
+          product.isLiked = product.likedBy.contains(userId);
           return product;
         }).toList();
 
@@ -196,9 +198,10 @@ class _SavedItemsPageState extends State<SavedItemsPage>
                   ),
                 );
               },
-              onFavoriteTap: (isFavorite) async {
-                return _toggleProductSaved(products[index], isFavorite);
-              },
+              onFavoriteTap: (desired) => _setEngagement(
+                EngagementListingKind.product, products[index].id, desired, false),
+              onLikeTap: (desired) => _setEngagement(
+                EngagementListingKind.product, products[index].id, desired, true),
             );
           },
         );
@@ -262,8 +265,8 @@ class _SavedItemsPageState extends State<SavedItemsPage>
         final services = snapshot.data!.docs.map((doc) {
           final data = {...doc.data(), 'id': doc.id};
           final service = Service.fromJson(data);
-          // Mark as favorite since it's in the liked list
           service.isFavorite = true;
+          service.isLiked = service.likedBy.contains(userId);
           return service;
         }).toList();
 
@@ -288,9 +291,10 @@ class _SavedItemsPageState extends State<SavedItemsPage>
                   ),
                 );
               },
-              onFavoriteTap: (isFavorite) async {
-                return _toggleServiceSaved(services[index], isFavorite);
-              },
+              onFavoriteTap: (desired) => _setEngagement(
+                EngagementListingKind.service, services[index].id, desired, false),
+              onLikeTap: (desired) => _setEngagement(
+                EngagementListingKind.service, services[index].id, desired, true),
             );
           },
         );
@@ -298,68 +302,25 @@ class _SavedItemsPageState extends State<SavedItemsPage>
     );
   }
 
-  Future<bool> _toggleProductSaved(Product product, bool isFavorite) async {
+  Future<bool> _setEngagement(EngagementListingKind kind, String id,
+      bool desired, bool like) async {
     final auth = context.read<EnhancedAuthService>();
-    final userId = auth.user?.uid;
-    if (userId == null) return false;
-
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest || auth.user?.isAnonymous == true) return false;
     try {
-      final docRef =
-          FirebaseFirestore.instance.collection('products').doc(product.id);
-
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final snapshot = await transaction.get(docRef);
-        if (!snapshot.exists) return;
-
-        final savedBy = List<String>.from(snapshot.data()?['savedBy'] ?? []);
-
-        if (isFavorite) {
-          savedBy.remove(userId);
-        } else {
-          if (!savedBy.contains(userId)) {
-            savedBy.add(userId);
-          }
-        }
-
-        transaction.update(docRef, {'savedBy': savedBy});
-      });
-
-      return true;
-    } catch (e) {
-      print('Error toggling product saved: $e');
-      return false;
-    }
-  }
-
-  Future<bool> _toggleServiceSaved(Service service, bool isFavorite) async {
-    final auth = context.read<EnhancedAuthService>();
-    final userId = auth.user?.uid;
-    if (userId == null) return false;
-
-    try {
-      final docRef =
-          FirebaseFirestore.instance.collection('services').doc(service.id);
-
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final snapshot = await transaction.get(docRef);
-        if (!snapshot.exists) return;
-
-        final savedBy = List<String>.from(snapshot.data()?['savedBy'] ?? []);
-
-        if (isFavorite) {
-          savedBy.remove(userId);
-        } else {
-          if (!savedBy.contains(userId)) {
-            savedBy.add(userId);
-          }
-        }
-
-        transaction.update(docRef, {'savedBy': savedBy});
-      });
-
-      return true;
-    } catch (e) {
-      print('Error toggling service saved: $e');
+      final service = PostEngagementService();
+      final result = like ? await service.setLiked(kind, id, desired)
+          : await service.setSaved(kind, id, desired);
+      if (!mounted || context.read<EnhancedAuthService>().user?.uid != uid) return false;
+      if (kind == EngagementListingKind.product) {
+        context.read<ProductService?>()?.applyEngagementResult(id, uid, result,
+          updateLike: like, updateSave: !like);
+      }
+      return (like ? result.liked : result.saved) == desired;
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        like ? _tr('تعذر حفظ الإعجاب', 'Failed to save like')
+             : _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))));
       return false;
     }
   }

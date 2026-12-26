@@ -15,6 +15,8 @@ void main() {
     expect(DiscoverShortcut.services.matches(product: true), isFalse);
     expect(DiscoverShortcut.all.matches(product: true), isTrue);
     expect(DiscoverShortcut.all.matches(product: false), isTrue);
+    expect(DiscoverShortcut.products.matches(product: true, category: 'legacy'), isTrue);
+    expect(DiscoverShortcut.products.matches(product: false), isFalse);
     expect(DiscoverShortcut.values.map((c) => c.productCategory).whereType<String>().toSet(),
       {'cars','houses','clothes','electronics','home','other'});
   });
@@ -84,6 +86,14 @@ void main() {
       expect(find.text('كل شي قريب عليك'), findsNothing);
       expect(find.text('اختر موقع العرض أو مدينتك'), findsNothing);
       expect(find.text('اختر المدينة'), findsNothing);
+      await tester.tap(find.text('المنتجات'));
+      await tester.pumpAndSettle();
+      expect(category, DiscoverShortcut.products);
+      await tester.tap(find.text('الخدمات'));
+      await tester.pumpAndSettle();
+      expect(category, DiscoverShortcut.services);
+      await tester.drag(find.descendant(of: controls, matching: find.byType(ListView)), const Offset(250, 0));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('سيارات'));
       await tester.pumpAndSettle();
       expect(category, DiscoverShortcut.cars);

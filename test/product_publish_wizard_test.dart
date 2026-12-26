@@ -136,7 +136,8 @@ void main() {
     expect(products.payload?['lng'],44.35);
     expect(products.payload?['sellerId'],'synthetic-owner');
     products.waiting.complete(true); await tester.pumpAndSettle();
-    expect(products.refreshes,1); expect(coins.rewards,1);
+    // Server onCreate now grants the reward; uploading must never credit a client wallet.
+    expect(products.refreshes,1); expect(coins.rewards,0);
     expect(find.text('OPEN TEST FORM'),findsOneWidget);
     expect(tester.takeException(),isNull);
   });

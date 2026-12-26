@@ -67,20 +67,12 @@ void main() {
     expect(find.byType(BuyCoinsPage), findsOneWidget);
     expect(find.text('شراء التوكينز غير متاح حالياً'), findsOneWidget);
     expect(find.text('تواصل مع الدعم الفني'), findsOneWidget);
-    expect(find.text('الباقات (للاطلاع فقط)'), findsOneWidget);
+    // No offer or price is advertised while purchasing is unavailable.
+    expect(find.text('الباقات (للاطلاع فقط)'), findsNothing);
+    expect(find.text(r'$0.99'), findsNothing);
+    expect(find.text(r'$4.99'), findsNothing);
+    expect(find.text(r'$9.99'), findsNothing);
 
-    // Price and quantities remain exactly as previously configured.
-    expect(find.text(r'$0.99'), findsOneWidget);
-    expect(find.text(r'$4.99'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text(r'$9.99'), 150);
-    expect(find.text('1500 عملة'), findsOneWidget);
-    await tester.tap(find.text(r'$9.99'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.byType(BuyCoinsPage), findsOneWidget);
-
-    await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('coin-purchase-support')), -150);
     await tester.tap(find.byKey(const ValueKey('coin-purchase-support')));
     await tester.pumpAndSettle();
     expect(find.byType(ContactAdminPage), findsOneWidget);

@@ -7,6 +7,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/theme/loqta_colors.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
+import '../../../../core/widgets/paid_boost_confirmation.dart';
 import 'coin_wallet_page.dart';
 
 class SpendCoinsPage extends StatelessWidget {
@@ -81,48 +82,8 @@ class SpendCoinsPage extends StatelessWidget {
                     : () => _spend(
                           context,
                           isArabic,
-                          coinService.spendBoostPost(userId, postId),
+                          () => coinService.spendBoostPost(userId, postId),
                           CoinRewards.boostPost,
-                        ),
-              ),
-              const SizedBox(height: 12),
-              _buildSpendOption(
-                context: context,
-                icon: Icons.star_border_rounded,
-                iconColor: Colors.orange,
-                title: isArabic ? 'إبراز المنشور' : 'Highlight Post',
-                subtitle: isArabic
-                    ? 'إطار مميز وشارة خاصة'
-                    : 'Special frame and badge on your post',
-                cost: CoinRewards.highlightPost,
-                isArabic: isArabic,
-                onTap: userId == null
-                    ? null
-                    : () => _spend(
-                          context,
-                          isArabic,
-                          coinService.spendHighlightPost(userId, postId),
-                          CoinRewards.highlightPost,
-                        ),
-              ),
-              const SizedBox(height: 12),
-              _buildSpendOption(
-                context: context,
-                icon: Icons.workspace_premium,
-                iconColor: const Color(0xFFF97316),
-                title: isArabic ? 'قائمة مميزة' : 'Premium Listing',
-                subtitle: isArabic
-                    ? 'يظهر كإعلان مميز في التطبيق'
-                    : 'Featured ad across the app',
-                cost: CoinRewards.premiumListing,
-                isArabic: isArabic,
-                onTap: userId == null
-                    ? null
-                    : () => _spend(
-                          context,
-                          isArabic,
-                          coinService.spendPremiumListing(userId, postId),
-                          CoinRewards.premiumListing,
                         ),
               ),
               const Spacer(),
@@ -222,7 +183,7 @@ class SpendCoinsPage extends StatelessWidget {
   void _spend(
     BuildContext context,
     bool isArabic,
-    Future<bool> spendFuture,
+    Future<bool> Function() spend,
     int cost,
   ) async {
     final coinService = context.read<CoinService>();
@@ -233,7 +194,9 @@ class SpendCoinsPage extends StatelessWidget {
       ));
       return;
     }
-    final ok = await spendFuture;
+    if (!await confirmPaidBoost(context, balance: coinService.coins) ||
+        !context.mounted) return;
+    final ok = await spend();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(ok

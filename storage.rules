@@ -2,45 +2,86 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    function isSignedIn() {
-      return request.auth != null;
+    function signedRealUser() {
+      return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isOwner(uid) {
+      return signedRealUser() && request.auth.uid == uid;
     }
 
     function isAdmin() {
-      return isSignedIn() &&
+      return signedRealUser() &&
         firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.isAdmin == true;
     }
 
-    // Product images are shown in public listings.
+    function isImageUpload() {
+      return request.resource.size > 0 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+    }
+
+    function isChatParticipant(chatId) {
+      let chat = firestore.get(/databases/(default)/documents/chats/$(chatId)).data;
+      return signedRealUser() &&
+        (request.auth.uid in chat.get('participant_ids', []) ||
+         request.auth.uid == chat.get('participant_id_1', '') ||
+         request.auth.uid == chat.get('participant_id_2', ''));
+    }
+
+    // Existing public listing and advertising images keep their URLs, but
+    // unscoped legacy objects without an owner path cannot be edited by users.
     match /product_images/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn();
+      allow get: if true;
+      allow list: if false;
+    }
+    match /product_images/admin_ads/{allPaths=**} {
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isImageUpload();
+      allow delete: if isAdmin();
+    }
+    match /product_images/{sellerUid}/{allPaths=**} {
+      allow list: if sellerUid != 'admin_ads' && (isOwner(sellerUid) || isAdmin());
+      allow create, update: if sellerUid != 'admin_ads' && isOwner(sellerUid) && isImageUpload();
+      allow delete: if sellerUid != 'admin_ads' && (isOwner(sellerUid) || isAdmin());
     }
 
-    // Product images uploaded via ProductService (path: products/{sellerId}/...)
-    match /products/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn();
+    match /products/{sellerUid}/{allPaths=**} {
+      allow get: if true;
+      allow list: if isOwner(sellerUid) || isAdmin();
+      allow create, update: if (isOwner(sellerUid) || isAdmin()) && isImageUpload();
+      allow delete: if isOwner(sellerUid) || isAdmin();
     }
 
-    // Service images uploaded via ServiceService (path: services/{ownerId}/{serviceId}/...)
-    match /services/{allPaths=**} {
-      allow read: if true;
-      allow write: if isSignedIn();
+    match /services/{ownerUid}/{allPaths=**} {
+      allow get: if true;
+      allow list: if isOwner(ownerUid) || isAdmin();
+      allow create, update: if (isOwner(ownerUid) || isAdmin()) && isImageUpload();
+      allow delete: if isOwner(ownerUid) || isAdmin();
     }
 
-    // Chat attachments stay private between signed-in users.
-    match /chat_images/{allPaths=**} {
-      allow read, write: if isSignedIn();
+    // New private attachments are immutably scoped to a chat and uploader.
+    // The client must send a Storage path rather than a bearer download URL.
+    // Legacy flat files have no trustworthy participant mapping: deny SDK
+    // access until reviewed/migrated (existing token URLs need revocation).
+    match /chat_images/{chatId}/{senderUid}/{fileName} {
+      allow get: if isChatParticipant(chatId);
+      allow list: if false;
+      allow create: if isOwner(senderUid) && isChatParticipant(chatId) && isImageUpload();
+      allow update: if false;
+      // Only trusted cleanup may delete a delivered image. The other
+      // participant cannot erase it from a shared conversation.
+      allow delete: if false;
     }
 
-    // Dedicated admin ad assets.
     match /admin_ads/{allPaths=**} {
-      allow read: if true;
-      allow write: if isAdmin();
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isImageUpload();
+      allow delete: if isAdmin();
     }
 
-    // Deny everything else by default.
     match /{allPaths=**} {
       allow read, write: if false;
     }

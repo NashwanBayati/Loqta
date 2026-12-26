@@ -1,15 +1,17 @@
+import '../../../moderation/data/moderation_service.dart';
+import '../../../moderation/presentation/moderation_actions.dart';
 import '../../../../core/constants/iraq_governorates.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/service.dart';
+import '../../../../core/services/listing_links.dart';
+import '../../../../core/widgets/listing_share_sheet.dart';
 import '../../../../core/services/editorial_picks_service.dart';
+import '../../../../core/services/post_engagement_service.dart';
 import '../../../../core/widgets/editorial_admin_action.dart';
 import '../../../../core/widgets/paid_boost_confirmation.dart';
 import '../../../../core/services/coin_service.dart';
@@ -26,11 +28,13 @@ import '../widgets/simple_service_form.dart';
 class ServiceDetailsPage extends StatefulWidget {
   final Service service;
   final bool showOwnerManagement;
+  final PostEngagementService? engagementService;
 
   const ServiceDetailsPage({
     super.key,
     required this.service,
     this.showOwnerManagement = false,
+    this.engagementService,
   });
 
   @override
@@ -39,6 +43,8 @@ class ServiceDetailsPage extends StatefulWidget {
 
 class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
   bool _isLiked = false;
+  bool _isFavorite = false;
+  bool _isSavingFavorite = false;
   bool _boostBusy = false;
 
   bool _canEditEditorial() {
@@ -48,8 +54,10 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
   }
   bool _isLiking = false;
   int _likeCount = 0;
+  int _viewCount = 0;
+  late final PostEngagementService _engagement = widget.engagementService ?? PostEngagementService();
   int _currentImageIndex = 0;
-  final ServiceService _serviceService = ServiceService();
+  late final ServiceService _serviceService = ServiceService();
   late Service _service;
 
   Service get service => _service;
@@ -88,16 +96,26 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
       appBar: CustomAppBar(
         title: service.title,
         actions: [
+          ModerationActionsButton(targetType: ReportTarget.service, targetId: service.id, targetUserId: service.ownerId, targetUserName: service.name),
           if (_canEditEditorial())
             EditorialAdminAction(kind: EditorialListingKind.service,
               listingId: service.id, title: service.title,
               stillAuthorized: _canEditEditorial),
           IconButton(
+            tooltip: _tr(context, 'إعجاب', 'Like'),
+            isSelected: _isLiked,
             icon: Icon(
               _isLiked ? Icons.thumb_up : Icons.thumb_up_outlined,
               color: _isLiked ? Colors.blue : null,
             ),
             onPressed: _isLiking ? null : _toggleLike,
+          ),
+          IconButton(
+            tooltip: _tr(context, 'المفضلة', 'Favorite'),
+            isSelected: _isFavorite,
+            icon: Icon(_isFavorite ? Icons.favorite : Icons.favorite_border,
+              color: _isFavorite ? AppColors.error : null),
+            onPressed: _isSavingFavorite ? null : _toggleFavorite,
           ),
         ],
       ),
@@ -216,7 +234,7 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
                       _buildMetaChip(
                         context,
                         Icons.remove_red_eye,
-                        '${service.viewCount} ${_tr(context, 'مشاهدة', 'views')}',
+                        '$_viewCount ${_tr(context, 'مشاهدة', 'views')}',
                       ),
                       _buildMetaChip(
                         context,
@@ -537,16 +555,22 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
       final currentUser = authService.user;
       final appUser = authService.appUser;
 
-      final userId = currentUser?.uid ?? 'guest_user';
-      final userName = currentUser?.displayName ?? 'زائر';
-      final userAvatar = appUser?.profileImageUrl ?? currentUser?.photoURL;
+      if (currentUser == null || currentUser.isAnonymous || authService.isGuest) {
+        if (context.mounted) Navigator.pushNamed(context, '/auth');
+        return;
+      }
+      final targetId = service.ownerId;
+      if (targetId.isEmpty || targetId == currentUser.uid) return;
+      final userId = currentUser.uid;
+      final userName = currentUser.displayName ?? _tr(context, 'مستخدم', 'User');
+      final userAvatar = appUser?.profileImageUrl ?? currentUser.photoURL;
 
       final chatService = ChatService();
       final chatId = await chatService.getOrCreateChat(
         userId1: userId,
         userName1: userName,
         userAvatar1: userAvatar,
-        userId2: service.ownerId,
+        userId2: targetId,
         userName2: service.name,
         userAvatar2: null,
         productId: service.id,
@@ -698,176 +722,119 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
   }
 
   void _showShareOptions(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) => Container(
-        decoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).dividerColor,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                _tr(context, 'مشاركة الخدمة', 'Share Service'),
-                style: AppTextStyles.titleMedium.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 20),
-              ListTile(
-                leading: const Icon(Icons.link),
-                title: Text(_tr(context, 'نسخ الرابط', 'Copy Link')),
-                onTap: () {
-                  _copyServiceLink();
-                  Navigator.pop(context);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.chat),
-                title: Text(
-                    _tr(context, 'مشاركة على WhatsApp', 'Share on WhatsApp')),
-                onTap: () {
-                  _shareOnWhatsAppService();
-                  Navigator.pop(context);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+    ListingShareSheet.show(
+      context,
+      link: ListingLink.fromCollection('services', service.id),
+      title: service.title,
+      price: serviceSharePrice(service.salary, arabic: _isArabic(context)),
+      city: getLocalizedCity(service.city, context),
     );
-  }
-
-  void _copyServiceLink() {
-    final message =
-        '🛠️ ${_tr(context, 'اطلع على هذه الخدمة في تطبيق LOQTA!', 'Check out this service on LOQTA!')}\n\n'
-        '📋 ${_tr(context, 'العنوان', 'Title')}: ${service.title}\n'
-        '📍 ${_tr(context, 'المدينة', 'City')}: ${service.city}\n'
-        '💵 ${_tr(context, 'الراتب', 'Salary')}: ${service.salary}\n\n'
-        '${_tr(context, 'حمّل تطبيق LOQTA مجاناً:', 'Download LOQTA app for free:')}\n'
-        '▶ Android: https://play.google.com/store/apps/details?id=com.loqta.nba_markt';
-    Clipboard.setData(ClipboardData(text: message));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text(
-              _tr(context, 'تم نسخ معلومات الخدمة', 'Service info copied'))),
-    );
-  }
-
-  Future<void> _shareOnWhatsAppService() async {
-    try {
-      final message = Uri.encodeComponent(
-        '🛠️ ${_tr(context, 'اطلع على هذه الخدمة في تطبيق LOQTA!', 'Check out this service on LOQTA!')}\n\n'
-        '📋 ${_tr(context, 'العنوان', 'Title')}: ${service.title}\n'
-        '📍 ${_tr(context, 'المدينة', 'City')}: ${service.city}\n'
-        '💵 ${_tr(context, 'الراتب', 'Salary')}: ${service.salary}\n\n'
-        '${_tr(context, 'حمّل تطبيق LOQTA مجاناً:', 'Download LOQTA app for free:')}\n'
-        '▶ Android: https://play.google.com/store/apps/details?id=com.loqta.nba_markt',
-      );
-
-      final url = 'https://wa.me/?text=$message';
-      if (await canLaunchUrl(Uri.parse(url))) {
-        await launchUrl(Uri.parse(url));
-      }
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              _tr(context, 'تعذر مشاركة الخدمة', 'Failed to share service')),
-        ),
-      );
-    }
   }
 
   @override
   void initState() {
     super.initState();
     _service = widget.service;
-    final currentUserId = context.read<EnhancedAuthService>().user?.uid;
-    _isLiked = currentUserId != null
-        ? service.likedBy.contains(currentUserId) || service.isLiked
-        : service.isLiked;
-    _likeCount =
-        service.likeCount > 0 ? service.likeCount : service.likedBy.length;
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    _isLiked = uid != null && !auth.isGuest && service.likedBy.contains(uid);
+    _isFavorite = uid != null && !auth.isGuest && service.savedBy.contains(uid);
+    _likeCount = service.likeCount > service.likedBy.length
+        ? service.likeCount : service.likedBy.length;
+    _viewCount = service.viewCount;
+    if (uid != null && !auth.isGuest && auth.user?.isAnonymous == false && uid != service.ownerId) {
+      _recordView(uid);
+    }
+  }
+
+  String? _engagementUid() {
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest || auth.user?.isAnonymous == true) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _tr(context, 'سجّل الدخول أولاً', 'Please sign in first'))));
+      return null;
+    }
+    return uid;
+  }
+
+  bool _sameViewer(String uid) => mounted &&
+      context.read<EnhancedAuthService>().user?.uid == uid &&
+      !context.read<EnhancedAuthService>().isGuest;
+
+  Future<void> _recordView(String uid) async {
+    try {
+      final result = await _engagement.recordView(EngagementListingKind.service, service.id);
+      if (!_sameViewer(uid)) return;
+      setState(() {
+        if (result.viewCount > _viewCount) _viewCount = result.viewCount;
+      });
+    } catch (_) {
+      // Viewing a public listing must remain available when metrics fail.
+    }
+  }
+
+  Future<void> _toggleFavorite() async {
+    if (_isSavingFavorite) return;
+    final uid = _engagementUid();
+    if (uid == null) return;
+    final previous = _isFavorite;
+    final desired = !previous;
+    setState(() {
+      _isSavingFavorite = true;
+      _isFavorite = desired;
+      service.isFavorite = desired;
+    });
+    try {
+      final result = await _engagement.setSaved(EngagementListingKind.service, service.id, desired);
+      if (!_sameViewer(uid)) return;
+      setState(() {
+        _isFavorite = result.saved;
+        service.isFavorite = result.saved;
+      });
+    } catch (_) {
+      if (!_sameViewer(uid)) return;
+      setState(() {
+        _isFavorite = previous;
+        service.isFavorite = previous;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _tr(context, 'تعذر حفظ المفضلة', 'Failed to save favorite'))));
+    } finally {
+      if (mounted) setState(() => _isSavingFavorite = false);
+    }
   }
 
   Future<void> _toggleLike() async {
-    final likerId = context.read<EnhancedAuthService>().user?.uid;
-    if (likerId == null || _isLiking) return;
-
+    if (_isLiking) return;
+    final uid = _engagementUid();
+    if (uid == null) return;
     final previousLiked = _isLiked;
-    final previousLikeCount = _likeCount;
-    final nextLiked = !_isLiked;
-
+    final previousCount = _likeCount;
+    final desired = !previousLiked;
     setState(() {
       _isLiking = true;
-      _isLiked = nextLiked;
-      _likeCount = nextLiked
-          ? _likeCount + 1
-          : (_likeCount - 1).clamp(0, 1 << 30).toInt();
+      _isLiked = desired;
+      _likeCount = desired ? _likeCount + 1 : (_likeCount - 1).clamp(0, 1 << 30).toInt();
     });
-
     try {
-      final postRef =
-          FirebaseFirestore.instance.collection('services').doc(service.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) throw Exception('Service not found');
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final likedBy = List<String>.from(data['likedBy'] as List? ?? const []);
-
-        if (nextLiked && !likedBy.contains(likerId)) {
-          likedBy.add(likerId);
-        } else if (!nextLiked && likedBy.contains(likerId)) {
-          likedBy.remove(likerId);
-        }
-
-        tx.update(postRef, {
-          'likedBy': likedBy,
-          'likeCount': likedBy.length,
-          'hasNewLikesForSeller': nextLiked,
-        });
-
-        if (mounted) {
-          setState(() {
-            _likeCount = likedBy.length;
-          });
-        }
+      final result = await _engagement.setLiked(EngagementListingKind.service, service.id, desired);
+      if (!_sameViewer(uid)) return;
+      setState(() {
+        _isLiked = result.liked;
+        _likeCount = result.likeCount;
+        service.isLiked = result.liked;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!_sameViewer(uid)) return;
       setState(() {
         _isLiked = previousLiked;
-        _likeCount = previousLikeCount;
+        _likeCount = previousCount;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content:
-              Text(_tr(context, 'تعذر حفظ الإعجاب', 'Failed to save like')),
-        ),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _tr(context, 'تعذر حفظ الإعجاب', 'Failed to save like'))));
     } finally {
-      if (mounted) {
-        setState(() {
-          _isLiking = false;
-        });
-      }
+      if (mounted) setState(() => _isLiking = false);
     }
   }
 

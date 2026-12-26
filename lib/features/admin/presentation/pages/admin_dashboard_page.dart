@@ -1,3 +1,7 @@
+import '../../../moderation/data/moderation_service.dart';
+import '../../../moderation/presentation/moderation_actions.dart';
+import '../../../moderation/presentation/moderation_queue_panel.dart';
+import '../../../account/presentation/pages/seller_profile_page.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -45,11 +49,13 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
   String? _roleUid, _authorizedUid;
   Stream<DocumentSnapshot<Map<String, dynamic>>>? _roleStream;
   int _lastTab = 0;
+  late final _moderation = ModerationService();
+  String _tr(String ar, String en) => modTr(context, ar, en);
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 4, vsync: this);
+    _tabs = TabController(length: 5, vsync: this);
     _tabs.addListener(_onTabChanged);
   }
 
@@ -105,7 +111,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
           .get(const GetOptions(source: Source.server));
       if (!mounted || !_stillAuthorized()) return;
       if (!doc.exists || doc.data() == null) {
-        _showSnack('المنشور لم يعد موجوداً', isError: true);
+        _showSnack(_tr('المنشور لم يعد موجوداً', 'The listing is no longer available'), isError: true);
         _overviewKey.currentState?.refresh();
         return;
       }
@@ -118,7 +124,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
       if (_stillAuthorized()) _overviewKey.currentState?.refresh();
     } catch (_) {
       if (!_stillAuthorized()) return;
-      _showSnack('تعذر فتح التفاصيل، يمكنك إدارة المنشور من القائمة.',
+      _showSnack(_tr('تعذر فتح التفاصيل، يمكنك إدارة المنشور من القائمة.', 'Could not open the listing. Manage it from the list.'),
           isError: true);
       _manage(kind, query: id);
     }
@@ -157,7 +163,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
       _usersLoadingMore = false;
     }
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: Localizations.localeOf(context).languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
       child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         key: ValueKey(uid),
         stream: _roleStream,
@@ -172,23 +178,23 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
           _authorizedUid = verified ? uid : null;
           return Scaffold(
             appBar: AppBar(
-              title: const Column(
+              title: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('لوحة الأدمن',
+                    Text(_tr('لوحة الأدمن', 'Admin dashboard'),
                         style: TextStyle(fontWeight: FontWeight.w800)),
-                    Text('لگطة · وصول المشرف فقط',
+                    Text(_tr('لگطة · وصول المشرف فقط', 'LOQTA · Admin access only'),
                         style: TextStyle(fontSize: 11)),
                   ]),
               actions: [
                 if (verified)
                   IconButton(
-                      tooltip: 'استقبال طلبات الدعم',
+                      tooltip: _tr('استقبال طلبات الدعم', 'Receive support requests'),
                       icon: const Icon(Icons.support_agent),
                       onPressed: _openSupport),
                 if (verified)
                   IconButton(
-                      tooltip: 'إدارة الإعلانات',
+                      tooltip: _tr('إدارة الإعلانات', 'Manage advertisements'),
                       icon: const Icon(Icons.campaign_outlined),
                       onPressed: _openAds),
               ],
@@ -198,11 +204,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
                       isScrollable: true,
                       tabAlignment: TabAlignment.start,
                       indicatorColor: const Color(0xFF0C6476),
-                      tabs: const [
-                        Tab(text: 'نظرة عامة'),
-                        Tab(text: 'المستخدمون'),
-                        Tab(text: 'المنتجات'),
-                        Tab(text: 'الخدمات'),
+                      tabs: [
+                        Tab(text: _tr('نظرة عامة', 'Overview')),
+                        Tab(text: _tr('المستخدمون', 'Users')),
+                        Tab(text: _tr('المنتجات', 'Products')),
+                        Tab(text: _tr('الخدمات', 'Services')),
+                        Tab(text: _tr('البلاغات', 'Reports')),
                       ],
                     )
                   : null,
@@ -219,11 +226,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
   }
 
   Widget _buildNoAccess() {
-    return const Center(
+    return Center(
       child: Padding(
-        padding: EdgeInsets.all(24),
+        padding: const EdgeInsets.all(24),
         child: Text(
-          'لا توجد صلاحية إدارة مؤكدة. تحقق من حسابك والاتصال بالإنترنت.',
+          _tr('لا توجد صلاحية إدارة مؤكدة. تحقق من حسابك والاتصال بالإنترنت.',
+            'Admin access is not verified. Check your account and connection.'),
           textAlign: TextAlign.center,
         ),
       ),
@@ -233,13 +241,13 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
   Widget _buildAdminBody() {
     return Column(
       children: [
-        if (_tabs.index != 0)
+        if (_tabs.index != 0 && _tabs.index != 4)
           Padding(
             padding: const EdgeInsets.all(12),
             child: TextField(
               controller: _searchController,
               decoration: InputDecoration(
-                hintText: 'بحث (الاسم، البريد، العنوان، المعرف)...',
+                hintText: _tr('بحث (الاسم، البريد، العنوان، المعرف)...', 'Search (name, email, title, ID)...'),
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _searchController.text.isEmpty
                     ? null
@@ -272,6 +280,22 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
               _buildUsersTab(),
               _buildProductsTab(),
               _buildServicesTab(),
+              ModerationQueuePanel(
+                watch: _moderation.watchReports,
+                review: (id, outcome) async {
+                  if (!_stillAuthorized()) throw StateError('Admin access required');
+                  await _moderation.review(id, outcome);
+                },
+                onOpenTarget: (type, id) {
+                  if (!_stillAuthorized()) return;
+                  if (type == ReportTarget.user) {
+                    Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+                      SellerProfilePage(sellerId: id)));
+                  } else {
+                    _openListing(type == ReportTarget.product ? AdminMetric.products : AdminMetric.services, id);
+                  }
+                },
+              ),
             ],
           ),
         ),
@@ -287,7 +311,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
               : FilledButton.icon(
                   onPressed: () => _loadUsers(reset: true),
                   icon: const Icon(Icons.refresh),
-                  label: const Text('تحميل المستخدمين')));
+                  label: Text(_tr('تحميل المستخدمين', 'Load users'))));
     }
 
     final query = _searchController.text.trim().toLowerCase();
@@ -304,7 +328,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
     }).toList();
 
     if (filtered.isEmpty && !_usersHasMore) {
-      return const Center(child: Text('لا يوجد مستخدمون مطابقون.'));
+      return Center(child: Text(_tr('لا يوجد مستخدمون مطابقون.', 'No matching users.')));
     }
 
     if (filtered.isEmpty && _usersHasMore) {
@@ -312,13 +336,13 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('لا نتائج حالياً في أول 15 مستخدم.'),
+            Text(_tr('لا نتائج حالياً في أول 15 مستخدم.', 'No matches in the first 15 users.')),
             const SizedBox(height: 10),
             ElevatedButton.icon(
               onPressed: _usersLoadingMore ? null : _loadMoreUsers,
               icon: const Icon(Icons.expand_more),
               label:
-                  Text(_usersLoadingMore ? 'جاري التحميل...' : 'تحميل المزيد'),
+                  Text(_usersLoadingMore ? _tr('جاري التحميل...', 'Loading...') : _tr('تحميل المزيد', 'Load more')),
             ),
           ],
         ),
@@ -333,10 +357,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         itemBuilder: (context, index) {
           if (index == filtered.length) {
             if (!_usersHasMore) {
-              return const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 child:
-                    Center(child: Text('تم عرض جميع المستخدمين المحمَّلين.')),
+                    Center(child: Text(_tr('تم عرض جميع المستخدمين المحمَّلين.', 'All loaded users displayed.'))),
               );
             }
             return Padding(
@@ -352,7 +376,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
                         )
                       : const Icon(Icons.expand_more),
                   label: Text(
-                      _usersLoadingMore ? 'جاري التحميل...' : 'تحميل المزيد'),
+                      _usersLoadingMore ? _tr('جاري التحميل...', 'Loading...') : _tr('تحميل المزيد', 'Load more')),
                 ),
               ),
             );
@@ -384,7 +408,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
           ),
         ),
         title: Text(
-          name.isEmpty ? 'بدون اسم' : name,
+          name.isEmpty ? _tr('بدون اسم', 'Unnamed') : name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontWeight: FontWeight.w600),
@@ -395,7 +419,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
             if (email.isNotEmpty)
               Text(email, maxLines: 1, overflow: TextOverflow.ellipsis),
             Text(
-              'المعرف: ${doc.id}',
+              _tr('المعرف: ${doc.id}', 'ID: ${doc.id}'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -404,22 +428,22 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
               spacing: 6,
               runSpacing: 6,
               children: [
-                _buildStatusChip(isAdmin ? 'مشرف' : 'مستخدم', isAdmin),
-                _buildStatusChip('العملات: $coins', false),
+                _buildStatusChip(isAdmin ? _tr('مشرف', 'Admin') : _tr('مستخدم', 'User'), isAdmin),
+                _buildStatusChip(_tr('العملات: $coins', 'Coins: $coins'), false),
               ],
             ),
           ],
         ),
         children: [
-          _buildInfoRow('الاسم', name),
-          _buildInfoRow('البريد الإلكتروني', email),
-          _buildInfoRow('رقم الهاتف', phone),
-          _buildInfoRow('معرّف المستخدم', doc.id),
+          _buildInfoRow(_tr('الاسم', 'Name'), name),
+          _buildInfoRow(_tr('البريد الإلكتروني', 'Email'), email),
+          _buildInfoRow(_tr('رقم الهاتف', 'Phone number'), phone),
+          _buildInfoRow(_tr('معرّف المستخدم', 'User ID'), doc.id),
           const SizedBox(height: 8),
-          const Align(
-            alignment: Alignment.centerRight,
+          Align(
+            alignment: AlignmentDirectional.centerStart,
             child: Text(
-              'كل بيانات المستخدم',
+              _tr('كل بيانات المستخدم', 'Account summary'),
               style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ),
@@ -434,12 +458,12 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
               OutlinedButton.icon(
                 onPressed: () => _showEditUserDataDialog(doc.id, data),
                 icon: const Icon(Icons.edit_outlined),
-                label: const Text('تعديل البيانات'),
+                label: Text(_tr('تعديل البيانات', 'Edit details')),
               ),
               OutlinedButton.icon(
                 onPressed: email.isEmpty ? null : () => _sendResetEmail(email),
                 icon: const Icon(Icons.lock_reset),
-                label: const Text('إعادة تعيين كلمة المرور'),
+                label: Text(_tr('إعادة تعيين كلمة المرور', 'Reset password')),
               ),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
@@ -447,7 +471,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
                 ),
                 onPressed: () => _confirmDeleteUser(doc.id, name),
                 icon: const Icon(Icons.delete_outline),
-                label: const Text('حذف المستخدم'),
+                label: Text(_tr('حذف المستخدم', 'Delete user')),
               ),
             ],
           ),
@@ -498,7 +522,10 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
   }
 
   List<Widget> _buildAllUserDataRows(Map<String, dynamic> data) {
-    final entries = data.entries.toList()
+    final entries = data.entries.where((entry) => const {
+      'name', 'isAdmin', 'createdAt', 'lastSeen', 'authProvider', 'sellerRatingAvg',
+      'sellerRatingCount', 'followerCount', 'coins', 'accountDeletionPending'
+    }.contains(entry.key)).toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     return entries
         .map((entry) => _buildInfoRow(entry.key, _valueToText(entry.value)))
@@ -533,388 +560,68 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
     return value;
   }
 
-  dynamic _fromEditableJson(dynamic value) {
-    if (value is Map<String, dynamic>) {
-      if (value.length == 1 && value.containsKey('__timestamp')) {
-        final raw = value['__timestamp']?.toString();
-        final parsed = raw == null ? null : DateTime.tryParse(raw);
-        return parsed == null ? raw : Timestamp.fromDate(parsed);
-      }
-      if (value.length == 1 && value.containsKey('__geoPoint')) {
-        final gp = value['__geoPoint'];
-        if (gp is Map<String, dynamic>) {
-          final lat = (gp['lat'] as num?)?.toDouble();
-          final lng = (gp['lng'] as num?)?.toDouble();
-          if (lat != null && lng != null) {
-            return GeoPoint(lat, lng);
-          }
-        }
-      }
-      return value.map((k, v) => MapEntry(k, _fromEditableJson(v)));
-    }
-    if (value is List) {
-      return value.map(_fromEditableJson).toList();
-    }
-    return value;
-  }
-
   Future<void> _showEditUserDataDialog(
     String userId,
     Map<String, dynamic> data,
   ) async {
-    final mode = await showModalBottomSheet<String>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
-              const Text(
-                'اختر طريقة التعديل',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-              ),
-              ListTile(
-                leading: const Icon(Icons.edit_note),
-                title: const Text('تعديل آمن بالنموذج'),
-                subtitle: const Text('حقول مرتبة مع تحقق من القيم'),
-                onTap: () => Navigator.pop(context, 'safe'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.data_object),
-                title: const Text('تعديل متقدم JSON'),
-                subtitle: const Text('تحرير كامل لكل الحقول الخام'),
-                onTap: () => Navigator.pop(context, 'json'),
-              ),
-              const SizedBox(height: 10),
-            ],
-          ),
-        );
-      },
-    );
-
-    if (mode == 'safe') {
-      await _showSafeEditUserDataDialog(userId, data);
-      return;
-    }
-    if (mode == 'json') {
-      await _showAdvancedEditUserDataDialog(userId, data);
-    }
-  }
-
-  Future<void> _showSafeEditUserDataDialog(
-    String userId,
-    Map<String, dynamic> data,
-  ) async {
+    if (!_stillAuthorized()) return;
     final formKey = GlobalKey<FormState>();
-
-    final nameController =
-        TextEditingController(text: (data['name'] ?? '').toString());
-    final emailController =
-        TextEditingController(text: (data['email'] ?? '').toString());
-    final phoneController =
-        TextEditingController(text: (data['phoneNumber'] ?? '').toString());
-    final authProviderController =
-        TextEditingController(text: (data['authProvider'] ?? '').toString());
-    final coinsController = TextEditingController(
-      text: ((data['coins'] as num?)?.toInt() ?? 0).toString(),
-    );
-    final referralCodeController =
-        TextEditingController(text: (data['referralCode'] ?? '').toString());
-    final referredByController =
-        TextEditingController(text: (data['referredBy'] ?? '').toString());
-    final governorate1Controller = TextEditingController(
-        text: (data['homeGovernorate1'] ?? '').toString());
-    final area1Controller =
-        TextEditingController(text: (data['homeArea1'] ?? '').toString());
-    final governorate2Controller = TextEditingController(
-        text: (data['homeGovernorate2'] ?? '').toString());
-    final area2Controller =
-        TextEditingController(text: (data['homeArea2'] ?? '').toString());
-    final lat1Controller =
-        TextEditingController(text: (data['homeAddress1Lat'] ?? '').toString());
-    final lng1Controller =
-        TextEditingController(text: (data['homeAddress1Lng'] ?? '').toString());
-    final lat2Controller =
-        TextEditingController(text: (data['homeAddress2Lat'] ?? '').toString());
-    final lng2Controller =
-        TextEditingController(text: (data['homeAddress2Lng'] ?? '').toString());
-
+    final controller = TextEditingController(text: (data['name'] ?? '').toString());
     bool isAdmin = data['isAdmin'] == true;
-    bool showPhoneNumber = data['showPhoneNumber'] == true;
-    bool hasWhatsApp = data['hasWhatsApp'] == true;
-
-    final save = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setLocalState) {
-            return AlertDialog(
-              title: const Text('تعديل بيانات المستخدم (آمن)'),
-              content: SizedBox(
-                width: double.maxFinite,
-                child: Form(
-                  key: formKey,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildEditField(nameController, 'الاسم'),
-                        _buildEditField(
-                          emailController,
-                          'البريد الإلكتروني',
-                          validator: (value) {
-                            final text = value?.trim() ?? '';
-                            if (text.isEmpty) return null;
-                            final ok = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-                                .hasMatch(text);
-                            if (!ok) return 'صيغة البريد غير صحيحة';
-                            return null;
-                          },
-                        ),
-                        _buildEditField(phoneController, 'رقم الهاتف'),
-                        _buildEditField(authProviderController, 'مزود الدخول'),
-                        _buildEditField(
-                          coinsController,
-                          'عدد العملات',
-                          keyboardType: TextInputType.number,
-                          validator: (value) {
-                            final parsed = int.tryParse(value?.trim() ?? '');
-                            if (parsed == null) return 'أدخل رقم صحيح';
-                            if (parsed < 0)
-                              return 'القيمة يجب أن تكون 0 أو أكثر';
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 4),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('مشرف (isAdmin)'),
-                          value: isAdmin,
-                          onChanged: (v) => setLocalState(() => isAdmin = v),
-                        ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('إظهار رقم الهاتف'),
-                          value: showPhoneNumber,
-                          onChanged: (v) =>
-                              setLocalState(() => showPhoneNumber = v),
-                        ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('واتساب متاح'),
-                          value: hasWhatsApp,
-                          onChanged: (v) =>
-                              setLocalState(() => hasWhatsApp = v),
-                        ),
-                        const Divider(height: 20),
-                        const Text('بيانات إضافية',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                        _buildEditField(referralCodeController, 'رمز الإحالة'),
-                        _buildEditField(
-                            referredByController, 'تمت الإحالة بواسطة'),
-                        _buildEditField(governorate1Controller, 'المحافظة 1'),
-                        _buildEditField(area1Controller, 'المنطقة 1'),
-                        _buildEditField(
-                          lat1Controller,
-                          'خط العرض 1',
-                          keyboardType: const TextInputType.numberWithOptions(
-                            signed: true,
-                            decimal: true,
-                          ),
-                        ),
-                        _buildEditField(
-                          lng1Controller,
-                          'خط الطول 1',
-                          keyboardType: const TextInputType.numberWithOptions(
-                            signed: true,
-                            decimal: true,
-                          ),
-                        ),
-                        _buildEditField(governorate2Controller, 'المحافظة 2'),
-                        _buildEditField(area2Controller, 'المنطقة 2'),
-                        _buildEditField(
-                          lat2Controller,
-                          'خط العرض 2',
-                          keyboardType: const TextInputType.numberWithOptions(
-                            signed: true,
-                            decimal: true,
-                          ),
-                        ),
-                        _buildEditField(
-                          lng2Controller,
-                          'خط الطول 2',
-                          keyboardType: const TextInputType.numberWithOptions(
-                            signed: true,
-                            decimal: true,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('إلغاء'),
-                ),
-                TextButton(
-                  onPressed: () {
-                    if (formKey.currentState?.validate() != true) return;
-                    Navigator.pop(context, true);
-                  },
-                  child: const Text('حفظ'),
-                ),
+    final originalAdmin = isAdmin;
+    final mayChangeRole = userId != _authorizedUid;
+    try {
+      final result = await showDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(builder: (context, update) =>
+          AlertDialog(
+            title: Text(_tr('تعديل بيانات المستخدم (آمن)', 'Edit user (safe)')),
+            content: Form(key: formKey, child: SingleChildScrollView(child: Column(
+              mainAxisSize: MainAxisSize.min, children: [
+                TextFormField(controller: controller, maxLength: 120,
+                  decoration: InputDecoration(labelText: _tr('الاسم', 'Name')),
+                  validator: (value) => (value ?? '').trim().isEmpty
+                    ? _tr('الاسم مطلوب', 'Name is required') : null),
+                SwitchListTile(contentPadding: EdgeInsets.zero,
+                  title: Text(_tr('صلاحية مشرف', 'Admin role')),
+                  subtitle: Text(_tr('لا تعدّل صلاحيتك من حسابك الحالي.', 'You cannot change your own admin role here.')),
+                  value: isAdmin,
+                  onChanged: mayChangeRole ? (value) => update(() => isAdmin = value) : null),
+                Text(_tr('الأرصدة وبيانات الدخول والمواقع الخاصة لا تُعدّل من هنا.',
+                    'Wallet balances, login credentials and private locations are not editable here.')),
               ],
-            );
-          },
-        );
-      },
-    );
-
-    if (save != true) return;
-
-    await _runBusy(() async {
-      final lat1 = _parseDoubleOrNull(lat1Controller.text, 'خط العرض 1');
-      final lng1 = _parseDoubleOrNull(lng1Controller.text, 'خط الطول 1');
-      final lat2 = _parseDoubleOrNull(lat2Controller.text, 'خط العرض 2');
-      final lng2 = _parseDoubleOrNull(lng2Controller.text, 'خط الطول 2');
-
-      final payload = <String, dynamic>{
-        'name': _nullIfEmpty(nameController.text),
-        'email': _nullIfEmpty(emailController.text),
-        'phoneNumber': _nullIfEmpty(phoneController.text),
-        'authProvider': _nullIfEmpty(authProviderController.text),
-        'coins': int.parse(coinsController.text.trim()),
-        'isAdmin': isAdmin,
-        'showPhoneNumber': showPhoneNumber,
-        'hasWhatsApp': hasWhatsApp,
-        'referralCode': _nullIfEmpty(referralCodeController.text),
-        'referredBy': _nullIfEmpty(referredByController.text),
-        'homeGovernorate1': _nullIfEmpty(governorate1Controller.text),
-        'homeArea1': _nullIfEmpty(area1Controller.text),
-        'homeAddress1Lat': lat1,
-        'homeAddress1Lng': lng1,
-        'homeGovernorate2': _nullIfEmpty(governorate2Controller.text),
-        'homeArea2': _nullIfEmpty(area2Controller.text),
-        'homeAddress2Lat': lat2,
-        'homeAddress2Lng': lng2,
-        'updatedAt': FieldValue.serverTimestamp(),
-      };
-
-      await _firestore
-          .collection('users')
-          .doc(userId)
-          .set(payload, SetOptions(merge: true));
-      _showSnack('تم تحديث بيانات المستخدم بالنموذج الآمن');
-      await _loadUsers(reset: true);
-    });
-  }
-
-  Widget _buildEditField(
-    TextEditingController controller,
-    String label, {
-    TextInputType keyboardType = TextInputType.text,
-    String? Function(String?)? validator,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: TextFormField(
-        controller: controller,
-        keyboardType: keyboardType,
-        validator: validator,
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-          isDense: true,
-        ),
-      ),
-    );
-  }
-
-  double? _parseDoubleOrNull(String raw, String label) {
-    final text = raw.trim();
-    if (text.isEmpty) return null;
-    final value = double.tryParse(text);
-    if (value == null) {
-      throw Exception('قيمة غير صحيحة في الحقل: $label');
-    }
-    return value;
-  }
-
-  String? _nullIfEmpty(String value) {
-    final text = value.trim();
-    return text.isEmpty ? null : text;
-  }
-
-  Future<void> _showAdvancedEditUserDataDialog(
-    String userId,
-    Map<String, dynamic> data,
-  ) async {
-    final controller = TextEditingController(
-      text: const JsonEncoder.withIndent('  ').convert(_toEditableJson(data)),
-    );
-
-    final save = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('تعديل بيانات المستخدم'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'يمكنك تعديل كل الحقول بصيغة JSON.\nمهم: لا تحذف الحقول الأساسية دون قصد.',
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  maxLines: null,
-                  expands: true,
-                  keyboardType: TextInputType.multiline,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
+            ))),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: Text(_tr('إلغاء', 'Cancel'))),
+              FilledButton(onPressed: () {
+                if (formKey.currentState?.validate() == true) Navigator.pop(context, true);
+              }, child: Text(_tr('حفظ', 'Save'))),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('حفظ'),
-          ),
-        ],
-      ),
-    );
-
-    if (save != true) return;
-
-    await _runBusy(() async {
-      final decoded = jsonDecode(controller.text);
-      if (decoded is! Map<String, dynamic>) {
-        throw Exception('تنسيق JSON غير صحيح: يجب أن يكون كائن/Map.');
+          )),
+      );
+      if (result != true || !_stillAuthorized()) return;
+      if (isAdmin != originalAdmin) {
+        final approved = await showDialog<bool>(context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(_tr('تأكيد تغيير الصلاحية', 'Confirm role change')),
+            content: Text(_tr('سيؤثر هذا على صلاحيات الإدارة لهذا المستخدم.', 'This changes administration permissions for this user.')),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx,false), child: Text(_tr('إلغاء','Cancel'))),
+              FilledButton(onPressed: () => Navigator.pop(ctx,true), child: Text(_tr('تأكيد','Confirm')))],
+          ));
+        if (approved != true || !_stillAuthorized()) return;
       }
-      final payload = _fromEditableJson(decoded) as Map<String, dynamic>;
-      await _firestore
-          .collection('users')
-          .doc(userId)
-          .set(payload, SetOptions(merge: true));
-      _showSnack('تم تحديث بيانات المستخدم عبر JSON بنجاح');
-      await _loadUsers(reset: true);
-    });
+      final name = controller.text.trim();
+      await _runBusy(() async {
+        if (!_stillAuthorized()) return;
+        await _firestore.collection('users').doc(userId).update({
+          'name': name,
+          if (isAdmin != originalAdmin && mayChangeRole) 'isAdmin': isAdmin,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        _showSnack(_tr('تم تحديث بيانات المستخدم', 'User updated'));
+        await _loadUsers(reset: true);
+      });
+    } finally { controller.dispose(); }
   }
 
   Future<void> _loadUsers({required bool reset}) async {
@@ -990,8 +697,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         }
 
         if (snapshot.hasError)
-          return const Center(
-              child: Text('تعذر تحميل البيانات. تحقق من الصلاحيات والاتصال.'));
+          return Center(
+              child: Text(_tr('تعذر تحميل البيانات. تحقق من الصلاحيات والاتصال.', 'Could not load data. Check permissions and connection.')));
         final docs = snapshot.data?.docs ?? const [];
         final query = _searchController.text.trim().toLowerCase();
 
@@ -1006,7 +713,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         }).toList();
 
         if (filtered.isEmpty) {
-          return const Center(child: Text('لم يتم العثور على منتجات'));
+          return Center(child: Text(_tr('لم يتم العثور على منتجات', 'No products found')));
         }
 
         return ListView.separated(
@@ -1019,14 +726,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
             final sellerId = (data['sellerId'] ?? '').toString();
 
             return ListTile(
-              title: Text(name.isEmpty ? '(بدون عنوان)' : name),
-              subtitle: Text('معرف البائع: $sellerId\n${doc.id}'),
+              title: Text(name.isEmpty ? _tr('(بدون عنوان)', '(Untitled)') : name),
+              subtitle: Text(_tr('معرف البائع: $sellerId\n${doc.id}', 'Seller: $sellerId\n${doc.id}')),
               isThreeLine: true,
               onTap: () => _openListing(AdminMetric.products, doc.id),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 _editorial(AdminMetric.products, doc.id, name),
                 IconButton(
-                  tooltip: 'حذف المنتج',
+                  tooltip: _tr('حذف المنتج', 'Delete product'),
                   onPressed: () => _confirmDeleteCollectionItem(
                     collection: 'products',
                     docId: doc.id,
@@ -1054,8 +761,8 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         }
 
         if (snapshot.hasError)
-          return const Center(
-              child: Text('تعذر تحميل البيانات. تحقق من الصلاحيات والاتصال.'));
+          return Center(
+              child: Text(_tr('تعذر تحميل البيانات. تحقق من الصلاحيات والاتصال.', 'Could not load data. Check permissions and connection.')));
         final docs = snapshot.data?.docs ?? const [];
         final query = _searchController.text.trim().toLowerCase();
 
@@ -1070,7 +777,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
         }).toList();
 
         if (filtered.isEmpty) {
-          return const Center(child: Text('لم يتم العثور على خدمات'));
+          return Center(child: Text(_tr('لم يتم العثور على خدمات', 'No services found')));
         }
 
         return ListView.separated(
@@ -1083,14 +790,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
             final ownerId = (data['ownerId'] ?? '').toString();
 
             return ListTile(
-              title: Text(title.isEmpty ? '(بدون عنوان)' : title),
-              subtitle: Text('معرف المالك: $ownerId\n${doc.id}'),
+              title: Text(title.isEmpty ? _tr('(بدون عنوان)', '(Untitled)') : title),
+              subtitle: Text(_tr('معرف المالك: $ownerId\n${doc.id}', 'Owner: $ownerId\n${doc.id}')),
               isThreeLine: true,
               onTap: () => _openListing(AdminMetric.services, doc.id),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 _editorial(AdminMetric.services, doc.id, title),
                 IconButton(
-                  tooltip: 'حذف الخدمة',
+                  tooltip: _tr('حذف الخدمة', 'Delete service'),
                   onPressed: () => _confirmDeleteCollectionItem(
                     collection: 'services',
                     docId: doc.id,
@@ -1125,16 +832,16 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('تأكيد الحذف'),
+        title: Text(_tr('تأكيد الحذف', 'Confirm deletion')),
         content: Text('هل تريد حذف "$label" من $collectionLabel فعلاً؟'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
+            child: Text(_tr('إلغاء', 'Cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('حذف'),
+            child: Text(_tr('حذف', 'Delete')),
           ),
         ],
       ),
@@ -1166,18 +873,18 @@ class _AdminDashboardPageState extends State<AdminDashboardPage>
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('حذف المستخدم'),
+        title: Text(_tr('حذف المستخدم', 'Delete user')),
         content: Text(
           'هل تريد حذف المستخدم "$name"؟\n\nسيتم أيضاً حذف كل منتجاته وخدماته.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
+            child: Text(_tr('إلغاء', 'Cancel')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('حذف'),
+            child: Text(_tr('حذف', 'Delete')),
           ),
         ],
       ),

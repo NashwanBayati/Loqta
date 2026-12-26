@@ -173,6 +173,11 @@ class Product {
     );
   }
 
+  /// Expiry is inclusive: at its deadline the listing is no longer public.
+  /// Legacy records without an expiry remain available until given one.
+  bool isExpiredAt(DateTime instant) =>
+      expiresAt != null && !expiresAt!.isAfter(instant);
+
   Map<String, dynamic> toJson() {
     return {
       'id': id,

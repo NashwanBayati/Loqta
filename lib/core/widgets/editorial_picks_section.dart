@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'dart:math' as math;
 import '../services/editorial_picks_service.dart';
 
 /// Place inside a SliverToBoxAdapter. Pass only already-filtered, real listings
@@ -137,7 +138,7 @@ class _EditorialPicksSectionState extends State<EditorialPicksSection> {
       container: true,
       label: ar ? 'منشورات تستحق المشاهدة' : 'Posts worth seeing',
       child: Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -146,19 +147,24 @@ class _EditorialPicksSectionState extends State<EditorialPicksSection> {
             const SizedBox(width: 8),
             Expanded(child: Text(
               ar ? 'منشورات تستحق المشاهدة' : 'Posts worth seeing',
-              style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
             )),
           ]),
           const SizedBox(height: 4),
           Text(ar ? 'اختيارات فريق لگطة، وليست إعلانات مدفوعة'
               : 'Picked by the LOQTA team, not paid promotions',
               style: theme.textTheme.bodySmall),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           LayoutBuilder(builder: (context, constraints) {
-            final width = ((constraints.maxWidth - 12) / 2).clamp(0, 260).toDouble();
-            final cardHeight = (MediaQuery.sizeOf(context).width < 360 ? 218.0 : 245.0) +
+            // A single selection spans the whole row. Larger collections
+            // scroll horizontally using compact image-and-text cards.
+            final width = items.length == 1
+                ? constraints.maxWidth
+                : math.min(constraints.maxWidth, 306.0);
+            final cardHeight = 142.0 +
                 100 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 2).toDouble();
             return SizedBox(
+              key: const ValueKey('editorial-compact-list'),
               height: cardHeight,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:geolocator/geolocator.dart';
@@ -81,22 +82,10 @@ class ChatService {
       final data = docSnapshot.data() ?? <String, dynamic>{};
       final updates = <String, dynamic>{};
       if (data[ChatConstants.participantIds] == null) {
-        updates[ChatConstants.participantIds] = [userId1, userId2];
+        updates[ChatConstants.participantIds] = [data[ChatConstants.participantId1], data[ChatConstants.participantId2]];
       }
       if (data[ChatConstants.unreadCount] == null) {
         updates[ChatConstants.unreadCount] = {userId1: 0, userId2: 0};
-      }
-      if (productId != null && productId.isNotEmpty) {
-        if (data[ChatConstants.productId] == null) {
-          updates[ChatConstants.productId] = productId;
-        }
-        if (data[ChatConstants.productTitle] == null && productTitle != null) {
-          updates[ChatConstants.productTitle] = productTitle;
-        }
-        if (data[ChatConstants.productImageUrl] == null &&
-            productImageUrl != null) {
-          updates[ChatConstants.productImageUrl] = productImageUrl;
-        }
       }
       if (updates.isNotEmpty) {
         await chatDoc.update(updates);
@@ -109,150 +98,42 @@ class ChatService {
   /// Get all chats for a user
   ///
   /// Returns a stream of chats where the user is a participant.
-  Stream<List<Chat>> getUserChats(String userId) async* {
-    await _backfillLegacyChatsForUser(userId);
-
-    yield* _firestore
-        .collection(ChatConstants.chatsCollection)
-        .where(ChatConstants.participantIds, arrayContains: userId)
-        .snapshots()
-        .asyncMap((snapshot) async {
-      final chats = <Chat>[];
-      for (var doc in snapshot.docs) {
-        await _ensureChatProductImage(doc.id, doc.data());
-        final chat = Chat.fromJson(doc.id, doc.data());
-        chats.add(chat);
+  Stream<List<Chat>> getUserChats(String userId) {
+    // Listen to both modern and legacy participant indexes. Reading history is
+    // side-effect free even when the owner has blocked the other participant.
+    final collection = _firestore.collection(ChatConstants.chatsCollection);
+    final queries = [
+      collection.where(ChatConstants.participantIds, arrayContains: userId),
+      collection.where(ChatConstants.participantId1, isEqualTo: userId),
+      collection.where(ChatConstants.participantId2, isEqualTo: userId),
+    ];
+    final sources = <int, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+    final subscriptions = <StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>[];
+    late StreamController<List<Chat>> controller;
+    controller = StreamController<List<Chat>>(onListen: () {
+      for (var index = 0; index < queries.length; index++) {
+        final source = index;
+        subscriptions.add(queries[index].snapshots().listen((snap) {
+          if (controller.isClosed) return;
+          sources[source] = snap.docs;
+          if (sources.length != queries.length) return;
+          final merged = {for (final docs in sources.values)
+            for (final doc in docs) doc.id: doc};
+          try {
+            final chats = merged.values.map((doc) => Chat.fromJson(doc.id, doc.data())).toList()
+              ..sort((a,b) => b.lastMessageTime.compareTo(a.lastMessageTime));
+            controller.add(chats);
+          } catch (e, stack) {
+            controller.addError(e, stack);
+          }
+        }, onError: (Object error, StackTrace stack) {
+          if (!controller.isClosed) controller.addError(error, stack);
+        }));
       }
-      chats.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
-      return chats;
+    }, onCancel: () async {
+      await Future.wait(subscriptions.map((sub) => sub.cancel()));
     });
-  }
-
-  Future<void> _ensureChatProductImage(
-    String chatId,
-    Map<String, dynamic> chatData,
-  ) async {
-    final existingImage = chatData[ChatConstants.productImageUrl] as String?;
-    final existingResolved = await _toDisplayableImageUrl(existingImage);
-    if (existingResolved != null && existingResolved.isNotEmpty) {
-      // Keep already valid remote image URL.
-      return;
-    }
-
-    final linkedProductId = chatData[ChatConstants.productId] as String?;
-    if (linkedProductId == null || linkedProductId.isEmpty) {
-      return;
-    }
-
-    String? resolvedImageUrl;
-
-    final productsDoc =
-        await _firestore.collection('products').doc(linkedProductId).get();
-    if (productsDoc.exists) {
-      final data = productsDoc.data() ?? <String, dynamic>{};
-      resolvedImageUrl =
-          await _toDisplayableImageUrl(data['imageUrl'] as String?);
-
-      final images = (data['images'] as List<dynamic>?)
-          ?.map((e) => e.toString())
-          .where((url) => url.isNotEmpty)
-          .toList();
-      if ((resolvedImageUrl == null || resolvedImageUrl.isEmpty) &&
-          images != null &&
-          images.isNotEmpty) {
-        for (final candidate in images) {
-          final resolved = await _toDisplayableImageUrl(candidate);
-          if (resolved != null && resolved.isNotEmpty) {
-            resolvedImageUrl = resolved;
-            break;
-          }
-        }
-      }
-    }
-
-    if (resolvedImageUrl == null || resolvedImageUrl.isEmpty) {
-      final publicDoc = await _firestore
-          .collection('public_products')
-          .doc(linkedProductId)
-          .get();
-      if (publicDoc.exists) {
-        final data = publicDoc.data() ?? <String, dynamic>{};
-
-        resolvedImageUrl =
-            await _toDisplayableImageUrl(data['imageUrl'] as String?);
-
-        final imagePaths = (data['imagePaths'] as List<dynamic>?)
-            ?.map((e) => e.toString())
-            .where((url) => url.isNotEmpty)
-            .toList();
-        if ((resolvedImageUrl == null || resolvedImageUrl.isEmpty) &&
-            imagePaths != null &&
-            imagePaths.isNotEmpty) {
-          for (final candidate in imagePaths) {
-            final resolved = await _toDisplayableImageUrl(candidate);
-            if (resolved != null && resolved.isNotEmpty) {
-              resolvedImageUrl = resolved;
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    if (resolvedImageUrl != null && resolvedImageUrl.isNotEmpty) {
-      await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .update({ChatConstants.productImageUrl: resolvedImageUrl});
-    }
-  }
-
-  Future<String?> _toDisplayableImageUrl(String? rawUrl) async {
-    final value = rawUrl?.trim();
-    if (value == null || value.isEmpty) {
-      return null;
-    }
-
-    if (value.startsWith('http://') || value.startsWith('https://')) {
-      return value;
-    }
-
-    if (value.startsWith('gs://')) {
-      try {
-        return await FirebaseStorage.instance
-            .refFromURL(value)
-            .getDownloadURL();
-      } catch (_) {
-        return null;
-      }
-    }
-
-    // Local file paths are not shareable across devices.
-    return null;
-  }
-
-  /// Backfill old chats that only have participant_id_1 / participant_id_2.
-  Future<void> _backfillLegacyChatsForUser(String userId) async {
-    final chatsRef = _firestore.collection(ChatConstants.chatsCollection);
-
-    final legacyAsP1 = await chatsRef
-        .where(ChatConstants.participantId1, isEqualTo: userId)
-        .get();
-    final legacyAsP2 = await chatsRef
-        .where(ChatConstants.participantId2, isEqualTo: userId)
-        .get();
-
-    final docsById = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
-    for (final doc in legacyAsP1.docs) {
-      docsById[doc.id] = doc;
-    }
-    for (final doc in legacyAsP2.docs) {
-      docsById[doc.id] = doc;
-    }
-
-    for (final doc in docsById.values) {
-      await _ensureChatFields(doc.id, doc.data());
-    }
+    return controller.stream;
   }
 
   /// Get messages for a specific chat
@@ -274,7 +155,7 @@ class ChatService {
 
   /// Backfill missing fields in old chat documents
   ///
-  /// Ensures that all chats have participant_ids, unread_count, and product_id
+  /// Ensures that all chats have participant_ids and unread_count
   Future<void> _ensureChatFields(
       String chatId, Map<String, dynamic> chatData) async {
     final updates = <String, dynamic>{};
@@ -299,18 +180,6 @@ class ChatService {
           participant2: 0,
         };
         print('[CHAT] Backfilling unread_count for chat: $chatId');
-      }
-    }
-
-    // Try to extract product_id from chatId if missing
-    if (chatData[ChatConstants.productId] == null) {
-      final parts = chatId.split('_');
-      if (parts.length > 2) {
-        final potentialProductId = parts.sublist(2).join('_');
-        if (potentialProductId.length > 10) {
-          updates[ChatConstants.productId] = potentialProductId;
-          print('[CHAT] Backfilling product_id for chat: $chatId');
-        }
       }
     }
 
@@ -374,11 +243,9 @@ class ChatService {
         orElse: () => null,
       );
 
-      await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .collection(ChatConstants.messagesCollection)
-          .add({
+      final chatRef = chatDoc.reference;
+      final batch = _firestore.batch();
+      batch.set(chatRef.collection(ChatConstants.messagesCollection).doc(), {
         ChatConstants.chatId: chatId,
         ChatConstants.senderId: senderId,
         ChatConstants.senderName: senderName,
@@ -404,10 +271,8 @@ class ChatService {
             FieldValue.increment(1);
       }
 
-      await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .update(updates);
+      batch.update(chatRef, updates);
+      await batch.commit();
     } catch (e) {
       throw Exception('${ChatConstants.sendMessageError}: $e');
     }
@@ -537,22 +402,21 @@ class ChatService {
         throw Exception('Chat not found');
       }
 
-      // Ensure chat has required fields (participant_ids, unread_count, product_id)
+      // Ensure chat has required fields (participant_ids and unread_count)
       await _ensureChatFields(chatId, chatData);
 
       // Find the receiver (the other participant)
       final participantIds =
-          (chatData[ChatConstants.participantIds] as List<dynamic>?) ?? [];
+          (chatData[ChatConstants.participantIds] as List<dynamic>?) ??
+            [chatData[ChatConstants.participantId1], chatData[ChatConstants.participantId2]];
       final receiverId = participantIds.firstWhere(
         (id) => id != senderId,
         orElse: () => null,
       );
 
-      await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .collection(ChatConstants.messagesCollection)
-          .add({
+      final chatRef = chatDoc.reference;
+      final batch = _firestore.batch();
+      batch.set(chatRef.collection(ChatConstants.messagesCollection).doc(), {
         ChatConstants.chatId: chatId,
         ChatConstants.senderId: senderId,
         ChatConstants.senderName: senderName,
@@ -568,7 +432,7 @@ class ChatService {
           cappedPaths.length == 1 ? '📷 صورة' : '📷 ${cappedPaths.length} صور';
 
       final updates = {
-        ChatConstants.lastMessage: lastMessage,
+        ChatConstants.lastMessage: chatData['chat_type'] == 'support' ? 'رسالة دعم جديدة' : lastMessage,
         ChatConstants.lastMessageTime: timestamp,
         ChatConstants.isLocationMessage: false,
       };
@@ -579,10 +443,8 @@ class ChatService {
             FieldValue.increment(1);
       }
 
-      await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .update(updates);
+      batch.update(chatRef, updates);
+      await batch.commit();
     } catch (e) {
       throw Exception('${ChatConstants.sendMessageError}: $e');
     }
@@ -633,81 +495,34 @@ class ChatService {
     }
   }
 
-  /// Delete one chat and all of its messages.
-  Future<void> deleteChat(String chatId) async {
-    final chatRef =
-        _firestore.collection(ChatConstants.chatsCollection).doc(chatId);
+  /// Personal archive never deletes the conversation or another user's messages.
+  Stream<Set<String>> watchArchivedChats(String uid) => _firestore
+      .collection('users').doc(uid).collection('archived_chats')
+      .snapshots().map((snap) => snap.docs.map((d) => d.id).toSet());
 
-    await _deleteMessagesSubcollection(chatRef);
-    await chatRef.delete();
-  }
-
-  Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _linkedChatsForCurrentUser(String productId) async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null || productId.trim().isEmpty) return [];
-    final base = _firestore.collection(ChatConstants.chatsCollection);
-    final queries = await Future.wait([
-      base.where(ChatConstants.participantIds, arrayContains: uid).get(),
-      base.where(ChatConstants.participantId1, isEqualTo: uid).get(),
-      base.where(ChatConstants.participantId2, isEqualTo: uid).get(),
-    ]);
-    return {for (final q in queries) for (final doc in q.docs) doc.id: doc}.values
-        .where((doc) => doc.data()[ChatConstants.productId] == productId).toList();
-  }
-
-  /// Delete all chats linked to a product and their message history.
-  Future<void> deleteChatsForProduct(String productId) async {
-    final linkedChats = await _linkedChatsForCurrentUser(productId);
-
-    for (final chatDoc in linkedChats) {
-      await _deleteMessagesSubcollection(chatDoc.reference);
-      await chatDoc.reference.delete();
+  Future<void> setChatArchived(String chatId, bool archived) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.isAnonymous) throw StateError('Sign in first');
+    final ref = _firestore.collection('users').doc(user.uid)
+        .collection('archived_chats').doc(chatId);
+    if (archived) {
+      await ref.set({'archivedAt': FieldValue.serverTimestamp()});
+    } else {
+      await ref.delete();
     }
   }
 
-  /// Mark chats linked to a listing for deletion after a grace period.
+  /// Legacy callers now archive for the current participant only.
+  Future<void> deleteChat(String chatId) => setChatArchived(chatId, true);
+
+  /// Compatibility entry point: deleting a listing never erases shared chat history.
+  @Deprecated('Listing deletion no longer deletes conversations')
+  Future<void> deleteChatsForProduct(String productId) async {}
+
+  /// Compatibility entry point for older listing deletion callers.
+  /// Availability is derived from the listing itself, not a deletion schedule.
   Future<void> scheduleChatsDeletionForProduct(
     String productId, {
     Duration delay = const Duration(days: 7),
-  }) async {
-    final linkedChats = await _linkedChatsForCurrentUser(productId);
-
-    if (linkedChats.isEmpty) {
-      return;
-    }
-
-    final deleteAfter = Timestamp.fromDate(DateTime.now().add(delay));
-    final batch = _firestore.batch();
-
-    for (final chatDoc in linkedChats) {
-      batch.update(chatDoc.reference, {
-        ChatConstants.linkedListingDeleted: true,
-        ChatConstants.chatDeleteScheduledAt: FieldValue.serverTimestamp(),
-        ChatConstants.chatDeleteAfter: deleteAfter,
-      });
-    }
-
-    await batch.commit();
-  }
-
-  Future<void> _deleteMessagesSubcollection(
-    DocumentReference<Map<String, dynamic>> chatRef,
-  ) async {
-    while (true) {
-      final messagesBatch = await chatRef
-          .collection(ChatConstants.messagesCollection)
-          .limit(400)
-          .get();
-
-      if (messagesBatch.docs.isEmpty) {
-        break;
-      }
-
-      final batch = _firestore.batch();
-      for (final messageDoc in messagesBatch.docs) {
-        batch.delete(messageDoc.reference);
-      }
-      await batch.commit();
-    }
-  }
+  }) async {}
 }

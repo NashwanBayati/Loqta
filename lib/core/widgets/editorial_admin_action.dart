@@ -20,7 +20,7 @@ class _EditorialAdminActionState extends State<EditorialAdminAction> {
 
   @override
   Widget build(BuildContext context) => IconButton(
-    tooltip: _tr('اختيار تحريري', 'Editorial pick'),
+    tooltip: _tr('اختيار الإدارة', 'Admin pick'),
     onPressed: _busy || !EditorialPick.validId(widget.listingId) ? null : _open,
     icon: const Icon(Icons.auto_awesome_outlined),
   );
@@ -46,12 +46,18 @@ class _EditorialAdminActionState extends State<EditorialAdminAction> {
           ? _tr('تمت إزالة الاختيار', 'Editorial pick removed')
           : _tr('تم حفظ الاختيار التحريري', 'Editorial pick saved'),
       )));
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        _tr('تعذر الحفظ. تحقق من الصلاحية والمنشور وأعد المحاولة.',
-          'Could not save. Check permission and listing, then try again.'),
-      )));
+      final message = error is EditorialSourceException
+          ? switch (error.issue) {
+              EditorialSourceIssue.expired => _tr('انتهت مدة الإعلان. يجب تجديده أولاً.', 'This listing has expired. Renew it first.'),
+              EditorialSourceIssue.oldDateFormat => _tr('تاريخ انتهاء الإعلان بصيغة قديمة ويحتاج تحديثاً.', 'The expiry uses a legacy date format and needs to be updated.'),
+              EditorialSourceIssue.missing => _tr('الإعلان غير موجود.', 'Listing not found.'),
+              EditorialSourceIssue.unavailable => _tr('الإعلان غير متاح للترشيح.', 'This listing is not available for a recommendation.'),
+            }
+          : _tr('تعذر الحفظ. تحقق من الصلاحية والمنشور وأعد المحاولة.',
+            'Could not save. Check permission and listing, then try again.');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     } finally { if (mounted) setState(() => _busy = false); }
   }
 }

@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/service.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-import 'discover_ranking_service.dart';
 import 'image_compression_service.dart';
 
 class ServiceService {
@@ -78,32 +77,6 @@ class ServiceService {
 
   Future<void> createService(Service service) async {
     final doc = _servicesRef.doc();
-    final now = DateTime.now();
-    final relevanceScore = 50.0;
-    final freshnessScore = DiscoverRankingService.freshnessScore(now);
-    final qualityScore = DiscoverRankingService.qualityScore(
-      imageCount: service.images.length,
-      description: service.description,
-      hasCity: service.city.trim().isNotEmpty,
-      hasBrandOrName: service.name.trim().isNotEmpty,
-    );
-    final engagementScore = DiscoverRankingService.engagementScore(
-      viewCount: 0,
-      likeCount: 0,
-      savedCount: 0,
-    );
-    final ratingScore = DiscoverRankingService.ratingScore(
-      ratingAvg: 0,
-      reviewCount: 0,
-    );
-    final discoverScore = DiscoverRankingService.discoverScore(
-      relevance: relevanceScore,
-      freshness: freshnessScore,
-      quality: qualityScore,
-      engagement: engagementScore,
-      rating: ratingScore,
-    );
-
     // --- NEU: Upload Bilder zu Firebase Storage und speichere Download-URLs ---
     List<String> uploadedImageUrls = [];
     String discoverThumbUrl = '';
@@ -159,12 +132,12 @@ class ServiceService {
       'likedBy': const <String>[],
       'likeCount': 0,
       'viewCount': 0,
-      'relevanceScore': relevanceScore,
-      'freshnessScore': freshnessScore,
-      'qualityScore': qualityScore,
-      'engagementScore': engagementScore,
-      'ratingScore': ratingScore,
-      'discoverScore': discoverScore,
+      'relevanceScore': 50,
+      'freshnessScore': 0,
+      'qualityScore': 0,
+      'engagementScore': 0,
+      'ratingScore': 0,
+      'discoverScore': 0,
       'isBoosted': false,
       'boostUntil': null,
       'hasNewLikesForSeller': false,

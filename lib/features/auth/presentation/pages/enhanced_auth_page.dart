@@ -7,6 +7,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_button.dart';
 import '../../../../core/widgets/custom_text_field.dart';
+import 'forgot_password_page.dart';
 
 class EnhancedAuthPage extends StatefulWidget {
   const EnhancedAuthPage({Key? key}) : super(key: key);
@@ -18,6 +19,8 @@ class EnhancedAuthPage extends StatefulWidget {
 class _EnhancedAuthPageState extends State<EnhancedAuthPage>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  bool get _arabic => Localizations.localeOf(context).languageCode == 'ar';
+  String _tr(String ar, String en) => _arabic ? ar : en;
   bool _isPasswordVisible = false;
   bool _isConfirmPasswordVisible = false;
 
@@ -54,7 +57,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
   @override
   Widget build(BuildContext context) {
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         backgroundColor: Theme.of(context).colorScheme.background,
         body: Consumer<EnhancedAuthService>(
@@ -135,7 +138,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
           ),
           const SizedBox(height: 8),
           Text(
-            'منصة التسوق الموثوقة',
+            _tr('منصة التسوق الموثوقة', 'The trusted shopping marketplace'),
             style: AppTextStyles.bodyMedium.copyWith(
               color: Theme.of(context).textTheme.bodySmall?.color,
             ),
@@ -180,9 +183,9 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
             AppTextStyles.labelLarge.copyWith(fontWeight: FontWeight.w700),
         unselectedLabelStyle:
             AppTextStyles.labelLarge.copyWith(fontWeight: FontWeight.w600),
-        tabs: const [
-          Tab(text: 'تسجيل الدخول'),
-          Tab(text: 'إنشاء حساب'),
+        tabs: [
+          Tab(text: _tr('تسجيل الدخول', 'Sign in')),
+          Tab(text: _tr('إنشاء حساب', 'Create account')),
         ],
       ),
     );
@@ -196,10 +199,10 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Email or phone
+            // Email (phone OTP requires production verification)
             CustomTextField(
-              label: 'البريد الإلكتروني أو رقم الهاتف',
-              hint: 'أدخل البريد الإلكتروني أو رقم الهاتف',
+              label: _tr('البريد الإلكتروني', 'Email'),
+              hint: _tr('أدخل البريد الإلكتروني', 'Enter your email'),
               controller: _loginEmailController,
               keyboardType: TextInputType.emailAddress,
               prefixIcon: SvgPicture.asset(
@@ -209,8 +212,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                 color: Theme.of(context).textTheme.bodySmall?.color,
               ),
               validator: (value) {
-                if (value?.trim().isEmpty ?? true) {
-                  return 'البريد الإلكتروني أو رقم الهاتف مطلوب';
+                if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value?.trim() ?? '')) {
+                  return _tr('أدخل بريداً إلكترونياً صالحاً', 'Enter a valid email');
                 }
                 return null;
               },
@@ -219,8 +222,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
 
             // Password
             CustomTextField(
-              label: 'كلمة المرور',
-              hint: 'أدخل كلمة المرور',
+              label: _tr('كلمة المرور', 'Password'),
+              hint: _tr('أدخل كلمة المرور', 'Enter your password'),
               controller: _loginPasswordController,
               obscureText: !_isPasswordVisible,
               prefixIcon: SvgPicture.asset(
@@ -237,8 +240,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                     setState(() => _isPasswordVisible = !_isPasswordVisible),
               ),
               validator: (value) {
-                if (value?.isEmpty ?? true) return 'كلمة المرور مطلوبة';
-                if (value!.length < 6) return 'كلمة المرور قصيرة جداً';
+                if (value?.isEmpty ?? true) return _tr('كلمة المرور مطلوبة', 'Password is required');
+                if (value!.length < 6) return _tr('كلمة المرور قصيرة جداً', 'Password is too short');
                 return null;
               },
             ),
@@ -249,10 +252,11 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
               alignment: Alignment.centerRight,
               child: TextButton(
                 onPressed: () {
-                  // TODO: Navigate to forgot password
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+                    ForgotPasswordPage(initialEmail: _loginEmailController.text.trim())));
                 },
                 child: Text(
-                  'هل نسيت كلمة المرور؟',
+                  _tr('هل نسيت كلمة المرور؟', 'Forgot password?'),
                   style: AppTextStyles.labelMedium
                       .copyWith(color: AppColors.primary),
                 ),
@@ -262,7 +266,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
 
             // Sign In Button
             CustomButton(
-              text: 'تسجيل الدخول',
+              text: _tr('تسجيل الدخول', 'Sign in'),
               isLoading: authService.isLoading,
               onPressed: () => _handleLogin(authService),
               isFullWidth: true,
@@ -276,7 +280,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Text(
-                    'أو',
+                    _tr('أو', 'or'),
                     style: AppTextStyles.bodySmall.copyWith(
                       color: Theme.of(context).textTheme.bodySmall?.color,
                     ),
@@ -291,9 +295,13 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
             _buildSocialLoginButtons(authService),
             const SizedBox(height: 12),
 
+            Text(_tr('تسجيل الدخول بالهاتف غير متاح حالياً. استخدم البريد الإلكتروني أو Google.',
+                'Phone sign-in is not available yet. Use email or Google.'),
+              textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 12),
             // Continue as Guest
             CustomButton(
-              text: 'متابعة كزائر',
+              text: _tr('متابعة كزائر', 'Continue as a guest'),
               onPressed: authService.isLoading
                   ? null
                   : () async {
@@ -309,9 +317,9 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                       if (authService.appUser != null &&
                           authService.errorMessage == null) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
+                          SnackBar(
                             content:
-                                Text('مرحباً بك في LOQTA | أهلاً بك في لُگطة'),
+                                Text(_tr('مرحباً بك في LOQTA | أهلاً بك في لُگطة', 'Welcome to LOQTA')),
                           ),
                         );
                         // Navigate directly to discover/home for guest users.
@@ -326,7 +334,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                                authService.errorMessage ?? 'خطأ في الدخول'),
+                                authService.errorMessage ?? _tr('خطأ في الدخول', 'Sign-in failed')),
                             backgroundColor: Colors.red,
                           ),
                         );
@@ -351,8 +359,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
           children: [
             // Name
             CustomTextField(
-              label: 'الاسم الكامل',
-              hint: 'أدخل اسمك الكامل',
+              label: _tr('الاسم الكامل', 'Full name'),
+              hint: _tr('أدخل اسمك الكامل', 'Enter your full name'),
               controller: _signupNameController,
               prefixIcon: SvgPicture.asset(
                 'assets/icons/User Icon.svg',
@@ -361,8 +369,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                 color: Theme.of(context).textTheme.bodySmall?.color,
               ),
               validator: (value) {
-                if (value?.isEmpty ?? true) return 'الاسم مطلوب';
-                if (value!.length < 3) return 'الاسم قصير جداً';
+                if (value?.isEmpty ?? true) return _tr('الاسم مطلوب', 'Name is required');
+                if (value!.length < 3) return _tr('الاسم قصير جداً', 'Name is too short');
                 return null;
               },
             ),
@@ -370,8 +378,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
 
             // Email
             CustomTextField(
-              label: 'البريد الإلكتروني',
-              hint: 'أدخل بريدك الإلكتروني',
+              label: _tr('البريد الإلكتروني', 'Email'),
+              hint: _tr('أدخل بريدك الإلكتروني', 'Enter your email'),
               controller: _signupEmailController,
               keyboardType: TextInputType.emailAddress,
               prefixIcon: SvgPicture.asset(
@@ -381,8 +389,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                 color: Theme.of(context).textTheme.bodySmall?.color,
               ),
               validator: (value) {
-                if (value?.isEmpty ?? true) return 'البريد الإلكتروني مطلوب';
-                if (!value!.contains('@')) return 'بريد غير صحيح';
+                if (value?.isEmpty ?? true) return _tr('البريد الإلكتروني مطلوب', 'Email is required');
+                if (!value!.contains('@')) return _tr('بريد غير صحيح', 'Enter a valid email');
                 return null;
               },
             ),
@@ -390,8 +398,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
 
             // Password
             CustomTextField(
-              label: 'كلمة المرور',
-              hint: 'أدخل كلمة مرور قوية',
+              label: _tr('كلمة المرور', 'Password'),
+              hint: _tr('أدخل كلمة مرور قوية', 'Enter a strong password'),
               controller: _signupPasswordController,
               obscureText: !_isPasswordVisible,
               prefixIcon: SvgPicture.asset(
@@ -408,9 +416,9 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                     setState(() => _isPasswordVisible = !_isPasswordVisible),
               ),
               validator: (value) {
-                if (value?.isEmpty ?? true) return 'كلمة المرور مطلوبة';
+                if (value?.isEmpty ?? true) return _tr('كلمة المرور مطلوبة', 'Password is required');
                 if (value!.length < 6)
-                  return 'كلمة المرور يجب أن تكون 6 أحرف على الأقل';
+                  return _tr('كلمة المرور يجب أن تكون 6 أحرف على الأقل', 'Password must be at least 6 characters');
                 return null;
               },
             ),
@@ -418,8 +426,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
 
             // Confirm Password
             CustomTextField(
-              label: 'تأكيد كلمة المرور',
-              hint: 'أعد إدخال كلمة المرور',
+              label: _tr('تأكيد كلمة المرور', 'Confirm password'),
+              hint: _tr('أعد إدخال كلمة المرور', 'Re-enter your password'),
               controller: _signupConfirmPasswordController,
               obscureText: !_isConfirmPasswordVisible,
               prefixIcon: SvgPicture.asset(
@@ -438,9 +446,9 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                     _isConfirmPasswordVisible = !_isConfirmPasswordVisible),
               ),
               validator: (value) {
-                if (value?.isEmpty ?? true) return 'تأكيد كلمة المرور مطلوب';
+                if (value?.isEmpty ?? true) return _tr('تأكيد كلمة المرور مطلوب', 'Please confirm your password');
                 if (value != _signupPasswordController.text) {
-                  return 'كلمات المرور غير متطابقة';
+                  return _tr('كلمات المرور غير متطابقة', 'Passwords do not match');
                 }
                 return null;
               },
@@ -449,7 +457,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
 
             // Sign Up Button
             CustomButton(
-              text: 'إنشاء حساب',
+              text: _tr('إنشاء حساب', 'Create account'),
               isLoading: authService.isLoading,
               onPressed: () => _handleSignup(authService),
               isFullWidth: true,
@@ -458,7 +466,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
 
             // Terms
             Text(
-              'بالتسجيل، توافق على شروط الخدمة وسياسة الخصوصية',
+              _tr('بالتسجيل، توافق على شروط الخدمة وسياسة الخصوصية', 'By creating an account, you agree to the Terms of Service and Privacy Policy.'),
               style: AppTextStyles.bodySmall.copyWith(
                 color: Theme.of(context).textTheme.bodySmall?.color,
               ),
@@ -475,7 +483,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
       children: [
         // Google
         CustomButton(
-          text: 'تسجيل الدخول عبر Google',
+          text: _tr('تسجيل الدخول عبر Google', 'Sign in with Google'),
           onPressed: authService.isLoading
               ? null
               : () => _handleGoogleSignIn(authService),
@@ -509,8 +517,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
   Future<void> _handleLogin(EnhancedAuthService authService) async {
     if (!_loginFormKey.currentState!.validate()) return;
 
-    final credential = await authService.signInWithEmailOrPhone(
-      identifier: _loginEmailController.text.trim(),
+    final credential = await authService.signInWithEmail(
+      email: _loginEmailController.text.trim(),
       password: _loginPasswordController.text,
     );
 
@@ -557,7 +565,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
     } else if (authService.errorMessage != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(authService.errorMessage ?? 'خطأ في التسجيل'),
+          content: Text(authService.errorMessage ?? _tr('خطأ في التسجيل', 'Could not create account')),
           backgroundColor: Colors.red,
         ),
       );
@@ -577,7 +585,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-              authService.errorMessage ?? 'خطأ في تسجيل الدخول عبر Google'),
+              authService.errorMessage ?? _tr('خطأ في تسجيل الدخول عبر Google', 'Google sign-in failed')),
           backgroundColor: Colors.red,
         ),
       );

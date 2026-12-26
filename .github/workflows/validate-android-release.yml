@@ -5,7 +5,9 @@ on:
     paths:
       - 'android/**'
       - 'pubspec.yaml'
-      - 'assets/LogoLoqta.jpeg'
+      - 'pubspec.lock'
+      - 'lib/**'
+      - 'assets/**'
       - '.github/workflows/validate-android-release.yml'
 permissions:
   contents: read

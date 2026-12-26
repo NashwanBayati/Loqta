@@ -999,7 +999,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sendCurrentLocation => 'Send Current Location';
 
   @override
-  String get enterMessage => 'Nachricht eingeben...';
+  String get enterMessage => 'Enter a message…';
 
   @override
   String get noMessagesYet => 'No messages yet. Start the conversation!';

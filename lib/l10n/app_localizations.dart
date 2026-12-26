@@ -2045,7 +2045,7 @@ abstract class AppLocalizations {
   /// No description provided for @enterMessage.
   ///
   /// In en, this message translates to:
-  /// **'Nachricht eingeben...'**
+  /// **'Enter a message…'**
   String get enterMessage;
 
   /// No description provided for @noMessagesYet.
