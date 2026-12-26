@@ -1,0 +1,21 @@
+name: Validate compatible LOQTA web update (no deployment)
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: {channel: stable}
+      - run: flutter pub get
+      - run: flutter test test/product_model_test.dart
+      - run: flutter build web --release --base-href /Loqta/ --no-wasm-dry-run
+      - name: Confirm exact artwork and no stale web startup source
+        run: |
+          cmp assets/StartLOQTA.jpeg build/web/assets/assets/StartLOQTA.jpeg
+          grep -q 'src="assets/assets/StartLOQTA.jpeg"' build/web/index.html
+          ! grep -q 'splash/img/' build/web/index.html

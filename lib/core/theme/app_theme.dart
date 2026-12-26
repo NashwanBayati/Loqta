@@ -27,10 +27,10 @@ class AppTheme {
       colorScheme: const ColorScheme.light(
         brightness: Brightness.light,
         primary: Color(0xFFF97316), // LOQTA Orange
-        onPrimary: Colors.white,
+        onPrimary: Color(0xFF14242A),
         primaryContainer: Color(0xFFFB923C), // LOQTA Light Orange
         onPrimaryContainer: Colors.black,
-        secondary: Color(0xFF6EC6D9), // LOQTA Blue
+        secondary: Color(0xFF0C6476), // LOQTA Blue
         onSecondary: Colors.white,
         tertiary: Color(0xFFEA580C), // LOQTA Dark Orange
         onTertiary: Colors.white,
@@ -40,32 +40,33 @@ class AppTheme {
         onBackground: Colors.black,
         surface: Colors.white,
         onSurface: Colors.black,
-        outline: Color(0xFF6EC6D9), // Blue as outline
+        outline: Color(0xFF9AAEB4),
+        outlineVariant: Color(0xFFDCE5E7),
       ),
 
       // Scaffold & Surfaces
-      scaffoldBackgroundColor: Colors.white,
+      scaffoldBackgroundColor: Color(0xFFF4F7F8),
 
       // AppBar Theme
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFFF97316), // Orange
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: Color(0xFF14242A),
         elevation: 0,
         centerTitle: true,
         titleTextStyle: TextStyle(
-          color: Colors.white,
+          color: Color(0xFF14242A),
           fontSize: 20,
           fontWeight: FontWeight.bold,
           fontFamily: 'Cairo',
         ),
-        iconTheme: IconThemeData(color: Colors.white),
+        iconTheme: IconThemeData(color: Color(0xFF14242A)),
       ),
 
       // Card Theme
       cardTheme: CardThemeData(
         color: Colors.white,
-        elevation: 2,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
 
       // Text Theme - Light Mode
@@ -139,7 +140,7 @@ class AppTheme {
         bodySmall: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.normal,
-          color: Color(0xFF6EC6D9), // Blue for secondary text
+          color: Color(0xFF0C6476), // Blue for secondary text
           fontFamily: 'Cairo',
         ),
         labelLarge: TextStyle(
@@ -151,7 +152,7 @@ class AppTheme {
         labelMedium: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: Color(0xFF6EC6D9),
+          color: Color(0xFF0C6476),
           fontFamily: 'Cairo',
         ),
         labelSmall: TextStyle(
@@ -168,11 +169,11 @@ class AppTheme {
         fillColor: Colors.white,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFF6EC6D9)),
+          borderSide: const BorderSide(color: Color(0xFF0C6476)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFF6EC6D9)),
+          borderSide: const BorderSide(color: Color(0xFF0C6476)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
@@ -187,7 +188,7 @@ class AppTheme {
           borderSide: const BorderSide(color: Colors.red, width: 2),
         ),
         labelStyle: const TextStyle(
-          color: Color(0xFF6EC6D9),
+          color: Color(0xFF0C6476),
           fontFamily: 'Cairo',
         ),
         hintStyle: const TextStyle(
@@ -200,7 +201,7 @@ class AppTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: Color(0xFFF97316),
-          foregroundColor: Colors.white,
+          foregroundColor: Color(0xFF14242A),
           elevation: 2,
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
           shape: RoundedRectangleBorder(
@@ -216,8 +217,8 @@ class AppTheme {
 
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: Color(0xFF6EC6D9),
-          side: const BorderSide(color: Color(0xFF6EC6D9)),
+          foregroundColor: Color(0xFF0C6476),
+          side: const BorderSide(color: Color(0xFF0C6476)),
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -232,7 +233,7 @@ class AppTheme {
 
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: Color(0xFF6EC6D9),
+          foregroundColor: Color(0xFF0C6476),
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
           textStyle: const TextStyle(
             fontSize: 16,
@@ -246,7 +247,7 @@ class AppTheme {
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
         backgroundColor: Colors.white,
         selectedItemColor: Color(0xFFF97316),
-        unselectedItemColor: Color(0xFF6EC6D9),
+        unselectedItemColor: Color(0xFF0C6476),
         type: BottomNavigationBarType.fixed,
         elevation: 8,
       ),
@@ -265,19 +266,13 @@ class AppTheme {
       ),
 
       // Icon Theme
-      iconTheme: const IconThemeData(
-        color: Color(0xFF6EC6D9),
-        size: 24,
-      ),
+      iconTheme: const IconThemeData(color: Color(0xFF0C6476), size: 24),
 
       // Chip Theme
       chipTheme: ChipThemeData(
         backgroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        labelStyle: const TextStyle(
-          color: Colors.black,
-          fontFamily: 'Cairo',
-        ),
+        labelStyle: const TextStyle(color: Colors.black, fontFamily: 'Cairo'),
         selectedColor: Color(0xFFF97316),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
       ),
@@ -309,25 +304,26 @@ class AppTheme {
         onPrimary: Colors.black,
         primaryContainer: Color(0xFFEA580C), // LOQTA Dark Orange
         onPrimaryContainer: Colors.white,
-        secondary: Color(0xFF6EC6D9), // LOQTA Blue
+        secondary: Color(0xFF7DD3DF), // LOQTA Blue
         onSecondary: Colors.black,
         tertiary: Color(0xFFFB923C), // LOQTA Light Orange
         onTertiary: Colors.black,
         error: Colors.red,
         onError: Colors.white,
-        background: Colors.black,
+        background: Color(0xFF121C21),
         onBackground: Colors.white,
-        surface: Colors.black,
+        surface: Color(0xFF1A2A30),
         onSurface: Colors.white,
-        outline: Color(0xFF6EC6D9), // Blue as outline
+        outline: Color(0xFF6F858D),
+        outlineVariant: Color(0xFF3F5359), // Blue as outline
       ),
 
       // Scaffold & Surfaces
-      scaffoldBackgroundColor: Colors.black,
+      scaffoldBackgroundColor: Color(0xFF121C21),
 
       // AppBar Theme
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF1A1A1A), // dark surface
+        backgroundColor: Color(0xFF1A2A30), // dark surface
         foregroundColor: Color(0xFFF97316), // orange
         elevation: 0,
         centerTitle: true,
@@ -342,9 +338,9 @@ class AppTheme {
 
       // Card Theme
       cardTheme: CardThemeData(
-        color: Color(0xFF1A1A1A),
-        elevation: 2,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        color: Color(0xFF1A2A30),
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
 
       // Text Theme - Dark Mode
@@ -418,7 +414,7 @@ class AppTheme {
         bodySmall: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.normal,
-          color: Color(0xFF6EC6D9), // Blue for secondary text
+          color: Color(0xFF7DD3DF), // Blue for secondary text
           fontFamily: 'Cairo',
         ),
         labelLarge: TextStyle(
@@ -430,7 +426,7 @@ class AppTheme {
         labelMedium: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: Color(0xFF6EC6D9),
+          color: Color(0xFF7DD3DF),
           fontFamily: 'Cairo',
         ),
         labelSmall: TextStyle(
@@ -444,14 +440,14 @@ class AppTheme {
       // Input Decoration Theme
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: Color(0xFF1A1A1A),
+        fillColor: Color(0xFF1A2A30),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFF6EC6D9)),
+          borderSide: const BorderSide(color: Color(0xFF7DD3DF)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: Color(0xFF6EC6D9)),
+          borderSide: const BorderSide(color: Color(0xFF7DD3DF)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
@@ -466,7 +462,7 @@ class AppTheme {
           borderSide: const BorderSide(color: Colors.red, width: 2),
         ),
         labelStyle: const TextStyle(
-          color: Color(0xFF6EC6D9),
+          color: Color(0xFF7DD3DF),
           fontFamily: 'Cairo',
         ),
         hintStyle: const TextStyle(
@@ -496,8 +492,8 @@ class AppTheme {
 
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: Color(0xFF6EC6D9),
-          side: const BorderSide(color: Color(0xFF6EC6D9)),
+          foregroundColor: Color(0xFF7DD3DF),
+          side: const BorderSide(color: Color(0xFF7DD3DF)),
           shadowColor: Color(0xFFFB923C),
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
           shape: RoundedRectangleBorder(
@@ -513,7 +509,7 @@ class AppTheme {
 
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: Color(0xFF6EC6D9),
+          foregroundColor: Color(0xFF7DD3DF),
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
           textStyle: const TextStyle(
             fontSize: 16,
@@ -525,14 +521,12 @@ class AppTheme {
 
       // Bottom Navigation Bar Theme
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-        backgroundColor: Color(0xFF1A1A1A),
+        backgroundColor: Color(0xFF1A2A30),
         selectedItemColor: Color(0xFFF97316),
-        unselectedItemColor: Color(0xFF6EC6D9),
+        unselectedItemColor: Color(0xFF7DD3DF),
         type: BottomNavigationBarType.fixed,
         elevation: 8,
-        selectedLabelStyle: TextStyle(
-          fontWeight: FontWeight.w700,
-        ),
+        selectedLabelStyle: TextStyle(fontWeight: FontWeight.w700),
       ),
 
       // FAB Theme
@@ -552,23 +546,20 @@ class AppTheme {
       ),
 
       // Icon Theme
-      iconTheme: const IconThemeData(color: Color(0xFF6EC6D9), size: 24),
+      iconTheme: const IconThemeData(color: Color(0xFF7DD3DF), size: 24),
 
       // Chip Theme
       chipTheme: ChipThemeData(
-        backgroundColor: Color(0xFF1A1A1A),
+        backgroundColor: Color(0xFF1A2A30),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        labelStyle: const TextStyle(
-          color: Colors.white,
-          fontFamily: 'Cairo',
-        ),
+        labelStyle: const TextStyle(color: Colors.white, fontFamily: 'Cairo'),
         selectedColor: Color(0xFFF97316),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
       ),
 
       // Dialog Theme
       dialogTheme: DialogThemeData(
-        backgroundColor: Color(0xFF1A1A1A),
+        backgroundColor: Color(0xFF1A2A30),
         titleTextStyle: const TextStyle(color: Color(0xFFF97316)),
         contentTextStyle: const TextStyle(color: Colors.white),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
