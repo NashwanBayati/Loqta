@@ -61,7 +61,6 @@ flutter:
   assets:
     # - assets/NashwanLogo.png (entfernt)
     - assets/StartLOQTA.jpeg
-    - assets/StartLOQTA.jpeg
     - assets/LogoLoqta.jpeg
     - assets/icons/
     - assets/images/
@@ -80,19 +79,7 @@ flutter:
         - asset: assets/fonts/static/Cairo-Bold.ttf
           weight: 700
 
-flutter_native_splash:
-  color: '#0B0B0B' # Pure black background
-  image: assets/StartLOQTA.jpeg
-  color_dark: '#0B0B0B'
-  image_dark: assets/StartLOQTA.jpeg
-  android_gravity: fill
-  ios_content_mode: scaleAspectFill
-  
-  # Disabled for smooth transition
-  android_12:
-    image: assets/StartLOQTA.jpeg
-    image_dark: assets/StartLOQTA.jpeg
-    icon_background_color: '#0B0B0B'
+# Native splash configuration is maintained in flutter_native_splash.yaml.
 
 flutter_launcher_icons:
   android: true

@@ -23,6 +23,7 @@ import 'core/services/coin_service.dart';
 import 'core/services/chat_presence_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/listing_detail_widgets.dart';
+import 'core/widgets/startup_artwork.dart';
 import 'features/auth/presentation/pages/simple_auth_page.dart';
 import 'features/auth/presentation/pages/enhanced_auth_page.dart';
 import 'features/chat/presentation/pages/chat_detail_page.dart';
@@ -58,6 +59,7 @@ void _showNotification(RemoteMessage message) async {
   );
   const NotificationDetails platformChannelSpecifics = NotificationDetails(
     android: androidPlatformChannelSpecifics,
+    iOS: DarwinNotificationDetails(),
   );
   await flutterLocalNotificationsPlugin.show(
     message.messageId.hashCode,
@@ -89,6 +91,11 @@ Future<void> main() async {
       AndroidInitializationSettings('@mipmap/ic_launcher');
   const InitializationSettings initializationSettings = InitializationSettings(
     android: initializationSettingsAndroid,
+    iOS: DarwinInitializationSettings(
+      requestAlertPermission: false,
+      requestBadgePermission: false,
+      requestSoundPermission: false,
+    ),
   );
   if (!kIsWeb) {
     await flutterLocalNotificationsPlugin.initialize(initializationSettings);
@@ -132,9 +139,9 @@ class _AppBootstrapState extends State<AppBootstrap> {
 
         await FirebaseMessaging.instance
             .setForegroundNotificationPresentationOptions(
-          alert: true,
-          badge: true,
-          sound: true,
+          alert: false,
+          badge: false,
+          sound: false,
         );
 
         await flutterLocalNotificationsPlugin
@@ -163,7 +170,7 @@ class _AppBootstrapState extends State<AppBootstrap> {
         if (snapshot.connectionState != ConnectionState.done) {
           return const MaterialApp(
             debugShowCheckedModeBanner: false,
-            home: _StartupFullscreen(),
+            home: StartupArtwork(),
           );
         }
 
@@ -201,19 +208,6 @@ class _AppBootstrapState extends State<AppBootstrap> {
   }
 }
 
-class _StartupFullscreen extends StatelessWidget {
-  const _StartupFullscreen();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SizedBox.expand(
-        child: Image.asset('assets/StartLOQTA.jpeg', fit: BoxFit.cover),
-      ),
-    );
-  }
-}
-
 class AuthWrapper extends StatelessWidget {
   const AuthWrapper({super.key});
 
@@ -224,7 +218,7 @@ class AuthWrapper extends StatelessWidget {
         // Keep user on a neutral loading screen while auth state updates.
         // Do not use SplashPage here because it auto-navigates to onboarding.
         if (authService.isLoading) {
-          return const _StartupFullscreen();
+          return const StartupArtwork();
         }
 
         // Discovery is available without an account. Member-only actions ask for sign-in explicitly.

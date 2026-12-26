@@ -1,7 +1,7 @@
 name: Validate security candidate (no deployment)
 on:
   pull_request:
-    branches: [main, 'nono/security-foundation-20261226', 'nono/marketplace-v2-integrated-20261226']
+    branches: [main, 'nono/security-foundation-20261226', 'nono/marketplace-v2-integrated-20261226', 'nono/loqta-release-readiness-20261226']
 permissions: {contents: read}
 jobs:
   flutter:
@@ -23,6 +23,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
       - run: flutter build web --release --base-href /Loqta/ --no-wasm-dry-run
+      - name: Verify the shared startup artwork is the bundled web asset
+        shell: bash
+        run: |
+          cmp assets/StartLOQTA.jpeg build/web/assets/assets/StartLOQTA.jpeg
+          grep -q 'src="assets/assets/StartLOQTA.jpeg"' build/web/index.html
+          if grep -q 'splash/img/' build/web/index.html; then
+            echo "Stale generated web splash reference"
+            exit 1
+          fi
   security:
     runs-on: ubuntu-latest
     steps:
@@ -59,3 +68,17 @@ jobs:
           test -x "$AAPT"
           "$AAPT" dump badging "$APK" | grep -q "^package: name='com.loqta.nba_markt'"
           echo "Android debug build compiled with existing package identity."
+  ios-compile:
+    # Unsigned simulator build only: no Apple credentials, TestFlight, or App Store.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: {channel: stable}
+      - run: flutter pub get
+      - name: Compile iOS simulator app (no signing or deployment)
+        run: flutter build ios --simulator --debug --no-codesign
+      - name: Check existing iOS bundle ID
+        run: |
+          test "$(plutil -extract CFBundleIdentifier raw build/ios/iphonesimulator/Runner.app/Info.plist)" = "com.loqta.nbamarkt"
