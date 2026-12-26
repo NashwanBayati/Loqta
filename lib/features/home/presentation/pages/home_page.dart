@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../../core/services/secure_interactions.dart';
 import 'package:flutter/services.dart';
 import 'dart:math' as math;
 import 'package:provider/provider.dart';
@@ -35,6 +36,8 @@ enum _DiscoverPriceFilter {
   under50,
   between50And200,
   above200,
+  under100kIqd,
+  above100kIqd,
 }
 
 enum _DiscoverTypeFilter {
@@ -142,7 +145,7 @@ class _HomePageState extends State<HomePage>
 
     return Scaffold(
       appBar: CustomAppBar(title: 'اربح'),
-      body: currentUserId == null
+      body: !CoinService.mutationsEnabled ? Center(child: Text(_tr('المكافآت متوقفة مؤقتاً لإجراءات الأمان؛ رصيدك محفوظ.', 'Rewards are temporarily paused for security. Your balance is preserved.'))) : currentUserId == null
           ? Center(
               child: Text(
                 'سجل الدخول لتبدأ خريطة الكنز',
@@ -890,11 +893,15 @@ class _HomePageState extends State<HomePage>
       case _DiscoverPriceFilter.all:
         return _tr('السعر', 'Preis');
       case _DiscoverPriceFilter.under50:
-        return _tr('السعر < 50', 'Preis < 50');
+        return _tr('أقل من 50 دولار', 'Under 50 USD');
       case _DiscoverPriceFilter.between50And200:
-        return _tr('السعر 50-200', 'Preis 50-200');
+        return _tr('50–200 دولار', '50–200 USD');
       case _DiscoverPriceFilter.above200:
-        return _tr('السعر > 200', 'Preis > 200');
+        return _tr('أكثر من 200 دولار', 'Above 200 USD');
+      case _DiscoverPriceFilter.under100kIqd:
+        return _tr('أقل من 100 ألف د.ع', 'Under 100,000 IQD');
+      case _DiscoverPriceFilter.above100kIqd:
+        return _tr('100 ألف د.ع فأكثر', '100,000 IQD and above');
     }
   }
 
@@ -935,16 +942,18 @@ class _HomePageState extends State<HomePage>
         ),
         PopupMenuItem(
           value: _DiscoverPriceFilter.under50,
-          child: Text(_tr('أقل من 50', 'Unter 50')),
+          child: Text(_tr('أقل من 50 دولار', 'Under 50 USD')),
         ),
         PopupMenuItem(
           value: _DiscoverPriceFilter.between50And200,
-          child: Text(_tr('من 50 إلى 200', '50 bis 200')),
+          child: Text(_tr('50 إلى 200 دولار', '50–200 USD')),
         ),
         PopupMenuItem(
           value: _DiscoverPriceFilter.above200,
-          child: Text(_tr('أكثر من 200', 'Mehr als 200')),
+          child: Text(_tr('أكثر من 200 دولار', 'Above 200 USD')),
         ),
+        PopupMenuItem(value: _DiscoverPriceFilter.under100kIqd, child: Text(_tr('أقل من 100 ألف د.ع','Under 100,000 IQD'))),
+        PopupMenuItem(value: _DiscoverPriceFilter.above100kIqd, child: Text(_tr('100 ألف د.ع فأكثر','100,000 IQD and above'))),
       ],
     );
 
@@ -1063,19 +1072,18 @@ class _HomePageState extends State<HomePage>
 
   double? _itemPrice(Object item) {
     if (item is Product) {
-      return item.price;
+      return item.currency == 'USD' ? item.price : null;
     }
-    final salary = (item as Service).salary.trim();
-    if (salary.isEmpty) {
-      return null;
-    }
-    final numeric = salary.replaceAll(RegExp(r'[^0-9.]'), '');
-    return double.tryParse(numeric);
+    return null; // Services do not have a structured currency; do not compare.
   }
 
   bool _matchesPriceFilter(Object item) {
     if (_priceFilter == _DiscoverPriceFilter.all) {
       return true;
+    }
+    if (_priceFilter == _DiscoverPriceFilter.under100kIqd || _priceFilter == _DiscoverPriceFilter.above100kIqd) {
+      if (item is! Product || item.currency != 'IQD') return false;
+      return _priceFilter == _DiscoverPriceFilter.under100kIqd ? item.price < 100000 : item.price >= 100000;
     }
     final value = _itemPrice(item);
     if (value == null) {
@@ -1090,6 +1098,9 @@ class _HomePageState extends State<HomePage>
         return value >= 50 && value <= 200;
       case _DiscoverPriceFilter.above200:
         return value > 200;
+      case _DiscoverPriceFilter.under100kIqd:
+      case _DiscoverPriceFilter.above100kIqd:
+        return false;
     }
   }
 
@@ -1597,329 +1608,21 @@ class _HomePageState extends State<HomePage>
     return _tr('منذ ${diff.inDays} يوم', '${diff.inDays} d ago');
   }
 
-  Future<void> _incrementProductViewCount(String productId) async {
-    try {
-      final ref =
-          FirebaseFirestore.instance.collection('products').doc(productId);
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(ref);
-        if (!snap.exists) return;
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final nextViews = ((data['viewCount'] as num?)?.toInt() ?? 0) + 1;
-        final likes = (data['likeCount'] as num?)?.toInt() ?? 0;
-        final savedCount = (data['savedBy'] as List?)?.length ?? 0;
-        final engagementScore = DiscoverRankingService.engagementScore(
-          viewCount: nextViews,
-          likeCount: likes,
-          savedCount: savedCount,
-        );
-        final discoverScore = _discoverScoreFromProductMap(
-          data,
-          engagementOverride: engagementScore,
-        );
-
-        tx.update(ref, {
-          'viewCount': nextViews,
-          'engagementScore': engagementScore,
-          'discoverScore': discoverScore,
-        });
-      });
-    } catch (e) {
-      print('Error incrementing product view count: $e');
-    }
+  Future<void> _recordView(String collection, String id) async {
+    if (context.read<EnhancedAuthService>().user == null) return;
+    try { await SecureInteractions.listing(collection, id, 'view'); } catch (_) {}
   }
-
-  Future<void> _incrementServiceViewCount(String serviceId) async {
-    try {
-      final ref =
-          FirebaseFirestore.instance.collection('services').doc(serviceId);
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(ref);
-        if (!snap.exists) return;
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final nextViews = ((data['viewCount'] as num?)?.toInt() ?? 0) + 1;
-        final likes = (data['likeCount'] as num?)?.toInt() ?? 0;
-        final savedCount = (data['savedBy'] as List?)?.length ?? 0;
-        final engagementScore = DiscoverRankingService.engagementScore(
-          viewCount: nextViews,
-          likeCount: likes,
-          savedCount: savedCount,
-        );
-        final discoverScore = _discoverScoreFromServiceMap(
-          data,
-          engagementOverride: engagementScore,
-        );
-
-        tx.update(ref, {
-          'viewCount': nextViews,
-          'engagementScore': engagementScore,
-          'discoverScore': discoverScore,
-        });
-      });
-    } catch (e) {
-      print('Error incrementing service view count: $e');
-    }
+  Future<void> _incrementProductViewCount(String id) => _recordView('products', id);
+  Future<void> _incrementServiceViewCount(String id) => _recordView('services', id);
+  Future<bool> _interaction(String collection, String id, String action, bool active) async {
+    if (context.read<EnhancedAuthService>().user == null) return false;
+    try { await SecureInteractions.listing(collection, id, action, active: active); return true; }
+    catch (_) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_tr('تعذر حفظ التغيير','Could not save change')))); return false; }
   }
-
-  Future<bool> _toggleProductSaved(Product product, bool isFavorite) async {
-    final auth = context.read<EnhancedAuthService>();
-    final userId = auth.user?.uid;
-    if (userId == null) return false;
-
-    try {
-      final postRef =
-          FirebaseFirestore.instance.collection('products').doc(product.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) {
-          throw Exception('Post not found');
-        }
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final savedBy = List<String>.from(
-            data['savedBy'] as List? ?? data['likedBy'] as List? ?? const []);
-
-        var changed = false;
-        if (isFavorite && !savedBy.contains(userId)) {
-          savedBy.add(userId);
-          changed = true;
-        } else if (!isFavorite && savedBy.contains(userId)) {
-          savedBy.remove(userId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'savedBy': savedBy,
-          });
-        }
-      });
-      return true;
-    } catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('${_tr('تعذر حفظ الإعجاب', 'Failed to save like')}: $e')),
-      );
-      return false;
-    }
-  }
-
-  Future<bool> _toggleProductLike(Product product, bool isLiked) async {
-    final auth = context.read<EnhancedAuthService>();
-    final likerId = auth.user?.uid;
-    if (likerId == null) return false;
-
-    try {
-      final postRef =
-          FirebaseFirestore.instance.collection('products').doc(product.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) {
-          throw Exception('Post not found');
-        }
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final likedBy = List<String>.from(data['likedBy'] as List? ?? const []);
-        final ownerId = (data['sellerId'] as String?) ?? product.sellerId ?? '';
-        final likerName = auth.appUser?.name?.trim().isNotEmpty == true
-            ? auth.appUser!.name!.trim()
-            : (auth.user?.displayName?.trim().isNotEmpty == true
-                ? auth.user!.displayName!.trim()
-                : _tr('مستخدم', 'User'));
-
-        var changed = false;
-        if (isLiked && !likedBy.contains(likerId)) {
-          likedBy.add(likerId);
-          changed = true;
-        } else if (!isLiked && likedBy.contains(likerId)) {
-          likedBy.remove(likerId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'likedBy': likedBy,
-            'likeCount': likedBy.length,
-            'hasNewLikesForSeller': isLiked,
-            'engagementScore': DiscoverRankingService.engagementScore(
-              viewCount: (data['viewCount'] as num?)?.toInt() ?? 0,
-              likeCount: likedBy.length,
-              savedCount: (data['savedBy'] as List?)?.length ?? 0,
-            ),
-            'discoverScore': _discoverScoreFromProductMap(
-              data,
-              likeCountOverride: likedBy.length,
-            ),
-          });
-
-          if (isLiked && ownerId.isNotEmpty && ownerId != likerId) {
-            final notifRef = FirebaseFirestore.instance
-                .collection('users')
-                .doc(ownerId)
-                .collection('notifications')
-                .doc();
-
-            tx.set(notifRef, {
-              'type': 'post_like',
-              'message':
-                  '$likerName ${_tr('أعجب بمنشورك', 'hat dein Post gelikt')}',
-              'actorId': likerId,
-              'actorName': likerName,
-              'postId': product.id,
-              'postType': 'product',
-              'postTitle': product.name,
-              'isRead': false,
-              'createdAt': FieldValue.serverTimestamp(),
-            });
-          }
-        }
-      });
-      return true;
-    } catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('${_tr('تعذر حفظ الإعجاب', 'Failed to save like')}: $e')),
-      );
-      return false;
-    }
-  }
-
-  Future<bool> _toggleServiceSaved(Service service, bool isFavorite) async {
-    final auth = context.read<EnhancedAuthService>();
-    final userId = auth.user?.uid;
-    if (userId == null) return false;
-
-    try {
-      final postRef =
-          FirebaseFirestore.instance.collection('services').doc(service.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) {
-          throw Exception('Service not found');
-        }
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final savedBy = List<String>.from(
-            data['savedBy'] as List? ?? data['likedBy'] as List? ?? const []);
-
-        var changed = false;
-        if (isFavorite && !savedBy.contains(userId)) {
-          savedBy.add(userId);
-          changed = true;
-        } else if (!isFavorite && savedBy.contains(userId)) {
-          savedBy.remove(userId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'savedBy': savedBy,
-          });
-        }
-      });
-      return true;
-    } catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('${_tr('تعذر حفظ العنصر', 'Failed to save item')}: $e')),
-      );
-      return false;
-    }
-  }
-
-  Future<bool> _toggleServiceLike(Service service, bool isLiked) async {
-    final auth = context.read<EnhancedAuthService>();
-    final likerId = auth.user?.uid;
-    if (likerId == null) return false;
-
-    try {
-      final postRef =
-          FirebaseFirestore.instance.collection('services').doc(service.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) {
-          throw Exception('Service not found');
-        }
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final likedBy = List<String>.from(data['likedBy'] as List? ?? const []);
-        final ownerId = (data['ownerId'] as String?) ?? service.ownerId;
-        final likerName = auth.appUser?.name?.trim().isNotEmpty == true
-            ? auth.appUser!.name!.trim()
-            : (auth.user?.displayName?.trim().isNotEmpty == true
-                ? auth.user!.displayName!.trim()
-                : _tr('مستخدم', 'User'));
-
-        var changed = false;
-        if (isLiked && !likedBy.contains(likerId)) {
-          likedBy.add(likerId);
-          changed = true;
-        } else if (!isLiked && likedBy.contains(likerId)) {
-          likedBy.remove(likerId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'likedBy': likedBy,
-            'likeCount': likedBy.length,
-            'hasNewLikesForSeller': isLiked,
-            'engagementScore': DiscoverRankingService.engagementScore(
-              viewCount: (data['viewCount'] as num?)?.toInt() ?? 0,
-              likeCount: likedBy.length,
-              savedCount: (data['savedBy'] as List?)?.length ?? 0,
-            ),
-            'discoverScore': _discoverScoreFromServiceMap(
-              data,
-              likeCountOverride: likedBy.length,
-            ),
-          });
-
-          if (isLiked && ownerId.isNotEmpty && ownerId != likerId) {
-            final notifRef = FirebaseFirestore.instance
-                .collection('users')
-                .doc(ownerId)
-                .collection('notifications')
-                .doc();
-
-            tx.set(notifRef, {
-              'type': 'post_like',
-              'message':
-                  '$likerName ${_tr('أعجب بمنشورك', 'hat dein Post gelikt')}',
-              'actorId': likerId,
-              'actorName': likerName,
-              'postId': service.id,
-              'postType': 'service',
-              'postTitle': service.title,
-              'isRead': false,
-              'createdAt': FieldValue.serverTimestamp(),
-            });
-          }
-        }
-      });
-      return true;
-    } catch (e) {
-      if (!mounted) return false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content:
-                Text('${_tr('تعذر حفظ الإعجاب', 'Failed to save like')}: $e')),
-      );
-      return false;
-    }
-  }
+  Future<bool> _toggleProductSaved(Product p, bool active) => _interaction('products',p.id,'save',active);
+  Future<bool> _toggleProductLike(Product p, bool active) => _interaction('products',p.id,'like',active);
+  Future<bool> _toggleServiceSaved(Service p, bool active) => _interaction('services',p.id,'save',active);
+  Future<bool> _toggleServiceLike(Service p, bool active) => _interaction('services',p.id,'like',active);
 
   void _showUploadDialog(BuildContext context) {
     final authService = context.read<EnhancedAuthService>();

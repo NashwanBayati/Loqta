@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:firebase_storage/firebase_storage.dart';
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -195,7 +197,15 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  Widget _privateImage(String path, {required BoxFit fit, double? width, double? height}) {
+    return FutureBuilder<Uint8List?>(future: FirebaseStorage.instance.ref(path).getData(10*1024*1024), builder: (context, snap) {
+      if (snap.hasError) return const Icon(Icons.broken_image_outlined);
+      if (snap.data == null) return const Center(child: CircularProgressIndicator());
+      return Image.memory(snap.data!, fit: fit, width: width, height: height);
+    });
+  }
   Widget _buildMessageImage(String path) {
+    if (path.startsWith('chat_images/')) return _privateImage(path,fit: BoxFit.cover,width:78,height:78);
     final isNetwork = path.startsWith('http://') || path.startsWith('https://');
     if (isNetwork) {
       return Image.network(
@@ -247,7 +257,7 @@ class MessageBubble extends StatelessWidget {
                     minScale: 0.8,
                     maxScale: 4,
                     child: Center(
-                      child: isNetwork
+                      child: path.startsWith('chat_images/') ? _privateImage(path, fit: BoxFit.contain) : isNetwork
                           ? Image.network(path, fit: BoxFit.contain)
                           : Image.file(File(path), fit: BoxFit.contain),
                     ),

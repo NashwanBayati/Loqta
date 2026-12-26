@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'coin_service.dart';
 import '../models/product.dart';
 import '../../features/chat/services/chat_service.dart';
 
@@ -129,7 +130,6 @@ class ProductCleanupService extends ChangeNotifier {
           await _deleteProductImages(product);
 
           // Keep chats for a 7-day grace period, then remove them server-side.
-          await ChatService().scheduleChatsDeletionForProduct(product.id);
 
           deletedCount++;
           print(
@@ -185,6 +185,7 @@ class ProductCleanupService extends ChangeNotifier {
     required int extensionDays,
     required int coinCost,
   }) async {
+    if (!CoinService.mutationsEnabled) return const ProductExtensionResult();
     try {
       final userRef = _firestore.collection('users').doc(sellerId);
       final productRef = _firestore.collection('products').doc(productId);

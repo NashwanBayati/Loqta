@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/services/secure_interactions.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 
@@ -304,26 +305,7 @@ class _SavedItemsPageState extends State<SavedItemsPage>
     if (userId == null) return false;
 
     try {
-      final docRef =
-          FirebaseFirestore.instance.collection('products').doc(product.id);
-
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final snapshot = await transaction.get(docRef);
-        if (!snapshot.exists) return;
-
-        final savedBy = List<String>.from(snapshot.data()?['savedBy'] ?? []);
-
-        if (isFavorite) {
-          savedBy.remove(userId);
-        } else {
-          if (!savedBy.contains(userId)) {
-            savedBy.add(userId);
-          }
-        }
-
-        transaction.update(docRef, {'savedBy': savedBy});
-      });
-
+      await SecureInteractions.listing('products', product.id, 'save', active: !isFavorite);
       return true;
     } catch (e) {
       print('Error toggling product saved: $e');
@@ -337,26 +319,7 @@ class _SavedItemsPageState extends State<SavedItemsPage>
     if (userId == null) return false;
 
     try {
-      final docRef =
-          FirebaseFirestore.instance.collection('services').doc(service.id);
-
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final snapshot = await transaction.get(docRef);
-        if (!snapshot.exists) return;
-
-        final savedBy = List<String>.from(snapshot.data()?['savedBy'] ?? []);
-
-        if (isFavorite) {
-          savedBy.remove(userId);
-        } else {
-          if (!savedBy.contains(userId)) {
-            savedBy.add(userId);
-          }
-        }
-
-        transaction.update(docRef, {'savedBy': savedBy});
-      });
-
+      await SecureInteractions.listing('services', service.id, 'save', active: !isFavorite);
       return true;
     } catch (e) {
       print('Error toggling service saved: $e');

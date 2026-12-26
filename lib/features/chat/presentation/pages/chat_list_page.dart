@@ -97,10 +97,10 @@ class _ChatListPageState extends State<ChatListPage> {
                 ),
                 confirmDismiss: (_) => _confirmDeleteChat(context),
                 onDismissed: (_) async {
-                  await _chatService.deleteChat(chat.id);
+                  await _chatService.hideChat(chat.id, userId);
                   if (!mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('تم حذف المحادثة')),
+                    const SnackBar(content: Text('تم إخفاء المحادثة لديك فقط')),
                   );
                 },
                 child: ChatListItem(
@@ -149,8 +149,8 @@ class _ChatListPageState extends State<ChatListPage> {
     return showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('حذف المحادثة'),
-        content: const Text('هل تريد حذف المحادثة وجميع الرسائل؟'),
+        title: const Text('إخفاء المحادثة'),
+        content: const Text('هل تريد إخفاء هذه المحادثة من قائمتك فقط؟'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -159,7 +159,7 @@ class _ChatListPageState extends State<ChatListPage> {
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text(
-              'حذف',
+              'إخفاء',
               style: TextStyle(color: Colors.red),
             ),
           ),

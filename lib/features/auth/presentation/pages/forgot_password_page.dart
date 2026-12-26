@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../../core/constants/app_constants.dart';
-import '../../../../core/providers/firebase_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_button.dart';
@@ -52,7 +51,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                 const SizedBox(height: 16),
 
                 Text(
-                  'Enter your email address and we\'ll send you a verification code to reset your password.',
+                  'Enter your email address and we\'ll send you a secure password reset link to reset your password.',
                   style: AppTextStyles.bodyMedium.copyWith(
                     color: Theme.of(context).textTheme.bodySmall?.color,
                   ),
@@ -74,7 +73,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
                 // Send Button
                 CustomButton(
-                  text: 'Send Verification Code',
+                  text: 'Send Reset Link',
                   onPressed: _sendResetEmail,
                   isLoading: _isLoading,
                   isFullWidth: true,
@@ -115,17 +114,18 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     });
 
     try {
-      final firebaseProvider =
-          Provider.of<FirebaseProvider>(context, listen: false);
-
-      await firebaseProvider.resetPassword(_emailController.text.trim());
+      try {
+        await FirebaseAuth.instance.sendPasswordResetEmail(email: _emailController.text.trim());
+      } on FirebaseAuthException catch (e) {
+        if (e.code != 'user-not-found') rethrow;
+      }
 
       if (mounted) {
         // Show success message
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content:
-                Text('Password reset email sent! Please check your inbox.'),
+                Text('If this email has an account, you will receive a reset link.'),
             backgroundColor: AppColors.success,
           ),
         );
@@ -139,7 +139,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
         // Handle specific Firebase auth errors
         if (e.toString().contains('user-not-found')) {
-          errorMessage = 'No user found with this email address';
+          errorMessage = 'If this email has an account, you will receive a reset link.';
         } else if (e.toString().contains('invalid-email')) {
           errorMessage = 'Invalid email address';
         } else if (e.toString().contains('too-many-requests')) {

@@ -96,6 +96,8 @@ class BoostResult {
 }
 
 class CoinService extends ChangeNotifier {
+  // Read-only pending trusted rewards/receipt validation. Server rules also close writes.
+  static bool get mutationsEnabled => false;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   int _coins = 0;
@@ -164,6 +166,7 @@ class CoinService extends ChangeNotifier {
 
   /// Returns true if daily login reward was granted (once per calendar day).
   Future<bool> tryDailyLoginReward(String userId) async {
+    if (!mutationsEnabled) return false;
     final prefs = await SharedPreferences.getInstance();
     final key = 'daily_login_$userId';
     final today = DateTime.now();
@@ -192,6 +195,7 @@ class CoinService extends ChangeNotifier {
   /// The UI picks the winning segment; we just record and award here.
   Future<SpinWheelResult> spinDailyWheel(
       String userId, int coinsToAward) async {
+    if (!mutationsEnabled) return const SpinWheelResult();
     final prefs = await SharedPreferences.getInstance();
     final key = 'daily_spin_$userId';
     final today = DateTime.now();
@@ -224,6 +228,7 @@ class CoinService extends ChangeNotifier {
   /// فلا يتكرر الاستلام حتى مع اللمس المزدوج أو جهازين.
   Future<bool> claimTreasureStation(
       String userId, String stationId, int coinsToAward) async {
+    if (!mutationsEnabled) return false;
     try {
       var granted = false;
       var alreadyClaimed = false;
@@ -330,6 +335,7 @@ class CoinService extends ChangeNotifier {
   }
 
   Future<WeeklyStayClaimResult> claimWeeklyStayReward(String userId) async {
+    if (!mutationsEnabled) return const WeeklyStayClaimResult();
     try {
       final todayKey = _dayKey(DateTime.now());
       int awardedCoins = 0;
@@ -494,6 +500,7 @@ class CoinService extends ChangeNotifier {
     required String userId,
     String? referredByCode,
   }) async {
+    if (!mutationsEnabled) return const ReferralInitResult();
     final userRef = _firestore.collection('users').doc(userId);
     final doc = await userRef.get();
     final data = doc.data() ?? {};
@@ -558,6 +565,7 @@ class CoinService extends ChangeNotifier {
     required CoinTransactionType type,
     String? postId,
   }) async {
+    if (!mutationsEnabled) return false;
     try {
       await _firestore.runTransaction((txn) async {
         final userRef = _firestore.collection('users').doc(userId);
@@ -603,6 +611,7 @@ class CoinService extends ChangeNotifier {
     required String reason,
     String? postId,
   }) async {
+    if (!mutationsEnabled) return false;
     if (_coins < amount) return false; // not enough coins
     try {
       await _firestore.runTransaction((txn) async {
@@ -642,6 +651,7 @@ class CoinService extends ChangeNotifier {
     required String reason,
     required Duration duration,
   }) async {
+    if (!mutationsEnabled) return const BoostResult();
     try {
       final now = DateTime.now();
       final until = now.add(duration);

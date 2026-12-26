@@ -69,8 +69,8 @@ class CoinWalletPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 ElevatedButton.icon(
-                  onPressed: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => const BuyCoinsPage())),
+                  onPressed: CoinService.mutationsEnabled ? () => Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const BuyCoinsPage())) : null,
                   icon: const Icon(Icons.add_circle_outline),
                   label: Text(isArabic ? 'اشتر عملات' : 'Buy Coins'),
                   style: ElevatedButton.styleFrom(
@@ -86,6 +86,9 @@ class CoinWalletPage extends StatelessWidget {
             ),
           ),
 
+          if (!CoinService.mutationsEnabled)
+            Padding(padding: const EdgeInsets.all(16), child: Text(isArabic ? 'المكافآت والشراء والصرف متوقفة مؤقتاً؛ الرصيد محفوظ.' : 'Rewards, purchases and spending are temporarily paused. Your balance is preserved.')),
+          if (CoinService.mutationsEnabled) ...[
           // ── How to Earn ──────────────────────────────────
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -131,6 +134,7 @@ class CoinWalletPage extends StatelessWidget {
               '+${CoinRewards.dailyLogin}',
               context),
 
+          ],
           const Divider(height: 24),
 
           // ── Transaction History ──────────────────────────

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'forgot_password_page.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
@@ -198,8 +199,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
           children: [
             // Email or phone
             CustomTextField(
-              label: 'البريد الإلكتروني أو رقم الهاتف',
-              hint: 'أدخل البريد الإلكتروني أو رقم الهاتف',
+              label: 'البريد الإلكتروني',
+              hint: 'أدخل البريد الإلكتروني',
               controller: _loginEmailController,
               keyboardType: TextInputType.emailAddress,
               prefixIcon: SvgPicture.asset(
@@ -209,8 +210,8 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                 color: Theme.of(context).textTheme.bodySmall?.color,
               ),
               validator: (value) {
-                if (value?.trim().isEmpty ?? true) {
-                  return 'البريد الإلكتروني أو رقم الهاتف مطلوب';
+                if (!(value?.trim().contains('@') ?? false)) {
+                  return 'أدخل بريداً إلكترونياً صحيحاً';
                 }
                 return null;
               },
@@ -249,7 +250,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
               alignment: Alignment.centerRight,
               child: TextButton(
                 onPressed: () {
-                  // TODO: Navigate to forgot password
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const ForgotPasswordPage()));
                 },
                 child: Text(
                   'هل نسيت كلمة المرور؟',

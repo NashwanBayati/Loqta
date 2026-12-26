@@ -529,7 +529,6 @@ class _MyProductsPageState extends State<MyProductsPage> {
         'deletedAt': FieldValue.serverTimestamp(),
         'deleteReason': reason,
       });
-      await ChatService().scheduleChatsDeletionForProduct(product.id);
       await _productsRef.doc(product.id).delete();
       if (!mounted) return;
       ScaffoldMessenger.of(

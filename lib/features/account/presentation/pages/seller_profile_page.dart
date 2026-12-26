@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/services/secure_interactions.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../core/models/product.dart';
@@ -106,7 +107,7 @@ class _SellerProfilePageState extends State<SellerProfilePage>
 
   Widget _buildHeader() {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: _firestore.collection('users').doc(widget.sellerId).snapshots(),
+      stream: _firestore.collection('public_profiles').doc(widget.sellerId).snapshots(),
       builder: (context, snapshot) {
         final currentUserId =
             context.watch<EnhancedAuthService>().user?.uid ?? 'guest_user';
@@ -310,67 +311,11 @@ class _SellerProfilePageState extends State<SellerProfilePage>
       return;
     }
 
-    final sellerRef = _firestore.collection('users').doc(widget.sellerId);
-    final currentUserRef = _firestore.collection('users').doc(currentUserId);
-    final followerRef = sellerRef.collection('followers').doc(currentUserId);
-    final followingRef =
-        currentUserRef.collection('following').doc(widget.sellerId);
-    final actorName =
-        context.read<EnhancedAuthService>().appUser?.name?.trim().isNotEmpty ==
-                true
-            ? context.read<EnhancedAuthService>().appUser!.name!.trim()
-            : _tr('مستخدم', 'User');
-
-    await _firestore.runTransaction((tx) async {
-      if (isCurrentlyFollowing) {
-        tx.delete(followerRef);
-        tx.delete(followingRef);
-        tx.set(
-          sellerRef,
-          {'followerCount': FieldValue.increment(-1)},
-          SetOptions(merge: true),
-        );
-        tx.set(
-          currentUserRef,
-          {'followingCount': FieldValue.increment(-1)},
-          SetOptions(merge: true),
-        );
-      } else {
-        tx.set(followerRef, {
-          'userId': currentUserId,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-        tx.set(followingRef, {
-          'sellerId': widget.sellerId,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-        tx.set(
-          sellerRef,
-          {'followerCount': FieldValue.increment(1)},
-          SetOptions(merge: true),
-        );
-        tx.set(
-          currentUserRef,
-          {'followingCount': FieldValue.increment(1)},
-          SetOptions(merge: true),
-        );
-
-        final notificationRef = sellerRef.collection('notifications').doc();
-        tx.set(notificationRef, {
-          'type': 'seller_follow',
-          'message': _tr(
-            '$actorName بدأ بمتابعتك',
-            '$actorName started following you',
-          ),
-          'actorId': currentUserId,
-          'actorName': actorName,
-          'targetType': 'seller_profile',
-          'targetId': widget.sellerId,
-          'isRead': false,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-      }
-    });
+    try {
+      await SecureInteractions.seller(widget.sellerId, 'follow', active: !isCurrentlyFollowing);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_tr('تعذر تغيير المتابعة', 'Unable to update follow'))));
+    }
   }
 
   Future<void> _openRateDialog() async {
@@ -454,67 +399,12 @@ class _SellerProfilePageState extends State<SellerProfilePage>
       return;
     }
 
-    final sellerRef = _firestore.collection('users').doc(widget.sellerId);
-    final ratingRef = sellerRef.collection('seller_ratings').doc(currentUserId);
-    final ratingMessage = _tr(
-      '$actorName قيّمك ${rating.toStringAsFixed(1)} من 5',
-      '$actorName rated you ${rating.toStringAsFixed(1)} out of 5',
-    );
-
-    await _firestore.runTransaction((tx) async {
-      final sellerSnap = await tx.get(sellerRef);
-      final ratingSnap = await tx.get(ratingRef);
-
-      final sellerData = sellerSnap.data() ?? <String, dynamic>{};
-      final oldAvg = (sellerData['sellerRatingAvg'] as num?)?.toDouble() ?? 0;
-      final oldCount = (sellerData['sellerRatingCount'] as num?)?.toInt() ?? 0;
-      final previousRating = (ratingSnap.data()?['rating'] as num?)?.toDouble();
-
-      double newAvg;
-      int newCount;
-
-      if (previousRating != null && oldCount > 0) {
-        final total = (oldAvg * oldCount) - previousRating + rating;
-        newCount = oldCount;
-        newAvg = total / newCount;
-      } else {
-        final total = (oldAvg * oldCount) + rating;
-        newCount = oldCount + 1;
-        newAvg = total / newCount;
-      }
-
-      tx.set(
-        ratingRef,
-        {
-          'userId': currentUserId,
-          'rating': rating,
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
-
-      tx.set(
-        sellerRef,
-        {
-          'sellerRatingAvg': newAvg,
-          'sellerRatingCount': newCount,
-        },
-        SetOptions(merge: true),
-      );
-
-      final notificationRef = sellerRef.collection('notifications').doc();
-      tx.set(notificationRef, {
-        'type': 'seller_rating',
-        'message': ratingMessage,
-        'actorId': currentUserId,
-        'actorName': actorName,
-        'rating': rating,
-        'targetType': 'seller_profile',
-        'targetId': widget.sellerId,
-        'isRead': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    });
+    try {
+      await SecureInteractions.seller(widget.sellerId, 'rate', rating: rating);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_tr('تعذر حفظ التقييم','Unable to save rating'))));
+      return;
+    }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

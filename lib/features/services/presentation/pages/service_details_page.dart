@@ -2,6 +2,7 @@ import '../../../../core/constants/iraq_governorates.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../../../../core/services/secure_interactions.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -387,7 +388,7 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
                         icon: const Icon(Icons.rocket_launch),
                         label: Text(_tr(context, 'روّج الخدمة (30 عملة)',
                             'Boost Service (30 coins)')),
-                        onPressed: () async {
+                        onPressed: !CoinService.mutationsEnabled ? null : () async {
                           final userId =
                               context.read<EnhancedAuthService>().user?.uid;
                           if (userId == null) return;
@@ -789,34 +790,8 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
     });
 
     try {
-      final postRef =
-          FirebaseFirestore.instance.collection('services').doc(service.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) throw Exception('Service not found');
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final likedBy = List<String>.from(data['likedBy'] as List? ?? const []);
-
-        if (nextLiked && !likedBy.contains(likerId)) {
-          likedBy.add(likerId);
-        } else if (!nextLiked && likedBy.contains(likerId)) {
-          likedBy.remove(likerId);
-        }
-
-        tx.update(postRef, {
-          'likedBy': likedBy,
-          'likeCount': likedBy.length,
-          'hasNewLikesForSeller': nextLiked,
-        });
-
-        if (mounted) {
-          setState(() {
-            _likeCount = likedBy.length;
-          });
-        }
-      });
+      final response = await SecureInteractions.listing('services', service.id, 'like', active: nextLiked);
+      if (mounted) setState(() => _likeCount = (response['count'] as num?)?.toInt() ?? _likeCount);
     } catch (_) {
       if (!mounted) return;
       setState(() {
