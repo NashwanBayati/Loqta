@@ -1,8 +1,12 @@
+# Native OS launch is neutral. Actual full poster is assets/StartLOQTA.jpeg
+# and is drawn by StartupArtwork (Flutter) / web/index.html (web bootstrap).
+# Do not generate web splash images; their independent copies previously drifted.
 flutter_native_splash:
-  color: "#FFFFFF"
-  image: assets/StartLOQTA.jpeg
+  color: "#0B0B0B"
+  color_dark: "#0B0B0B"
   android: true
   ios: true
   web: false
-  android_gravity: center
-  ios_content_mode: center
+  android_12:
+    color: "#0B0B0B"
+    color_dark: "#0B0B0B"

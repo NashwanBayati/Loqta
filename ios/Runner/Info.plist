@@ -89,5 +89,11 @@
 				</array>
 			</dict>
 		</array>
-	</dict>
+	    <key>NSCameraUsageDescription</key>
+    <string>Loqta uses the camera when you choose to take photos for your marketplace listings.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Loqta lets you choose photos for your listings, profile and messages.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Loqta uses your location when you choose to add an address or share a location in a chat.</string>
+</dict>
 </plist>
