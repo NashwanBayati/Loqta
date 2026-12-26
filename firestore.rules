@@ -7,7 +7,7 @@ service cloud.firestore {
     function admin() { return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true; }
     function profileFields() { return ['userId','name','email','phoneNumber','showPhoneNumber','hasWhatsApp','authProvider','profileImageUrl','createdAt','updatedAt','homeGovernorate1','homeArea1','homeAddress1Lat','homeAddress1Lng','homeGovernorate2','homeArea2','homeAddress2Lat','homeAddress2Lng','fcmToken']; }
     function validProfile(uid) { return request.resource.data.get('userId', uid) == uid; }
-    function chatMember(data) { return member() && data.participant_ids is list && request.auth.uid in data.participant_ids; }
+    function chatMember(data) { return member() && request.auth.uid in data.participant_ids; }
     function exactParticipants(data) {
       return data.participant_ids is list && data.participant_ids.size() == 2 &&
         data.participant_id_1 is string && data.participant_id_2 is string &&

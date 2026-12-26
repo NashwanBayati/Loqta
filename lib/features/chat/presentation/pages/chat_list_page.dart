@@ -95,13 +95,15 @@ class _ChatListPageState extends State<ChatListPage> {
                   color: Colors.red,
                   child: const Icon(Icons.delete_outline, color: Colors.white),
                 ),
-                confirmDismiss: (_) => _confirmDeleteChat(context),
-                onDismissed: (_) async {
-                  await _chatService.hideChat(chat.id, userId);
-                  if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('تم إخفاء المحادثة لديك فقط')),
-                  );
+                confirmDismiss: (_) async {
+                  if (await _confirmDeleteChat(context) != true) return false;
+                  try {
+                    await _chatService.hideChat(chat.id, userId);
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إخفاء المحادثة لديك فقط')));
+                  } catch (_) {
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر إخفاء المحادثة')));
+                  }
+                  return false; // stream removes only when the server has committed
                 },
                 child: ChatListItem(
                   chatId: chat.id,

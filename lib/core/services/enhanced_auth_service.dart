@@ -194,7 +194,7 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
   Future<void> _saveUserToFirestore(AppUser user) async {
     try {
       print(
-          '[AUTH] _saveUserToFirestore: Setting _appUser to ${user.name} (${user.userId})');
+          '[AUTH] Saving profile');
       _appUser = user; // Set immediately so isAuthenticated works
       notifyListeners();
 
@@ -930,7 +930,7 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
       // Set user IMMEDIATELY - offline first
       _appUser = appUser;
       notifyListeners();
-      print('[AUTH] User created locally: ${appUser.name} (${appUser.userId})');
+      print('[AUTH] Local account created');
 
       // Try to save to Firestore but don't fail if network is down
       try {
