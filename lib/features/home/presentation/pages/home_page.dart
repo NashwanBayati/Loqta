@@ -16,8 +16,11 @@ import '../../../../core/services/service_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
+import '../../../../core/widgets/editorial_picks_section.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../widgets/discover_post_card.dart';
+import '../widgets/discover_quick_controls.dart';
+import '../../../../core/constants/iraq_governorates.dart';
 import '../widgets/admin_ad_banner.dart';
 import '../../../account/presentation/pages/account_page.dart';
 import '../../../chat/constants/chat_constants.dart';
@@ -59,6 +62,7 @@ class _HomePageState extends State<HomePage>
   int _currentIndex = 0;
   late TextEditingController _searchController;
   final ServiceService _serviceService = ServiceService();
+  late final Stream<List<Service>> _discoverServiceStream = _serviceService.streamServices();
   late ScrollController _scrollController;
   Timer? _weeklyStayTimer;
   Duration _weeklyStayElapsed = Duration.zero;
@@ -68,7 +72,9 @@ class _HomePageState extends State<HomePage>
   _DiscoverTypeFilter _typeFilter = _DiscoverTypeFilter.both;
   _DiscoverPriceFilter _priceFilter = _DiscoverPriceFilter.all;
   String? _cityFilter;
-  int _discoverResultCount = 0;
+  DiscoverShortcut _shortcut = DiscoverShortcut.all;
+  bool _nearbySort = false;
+  List<Service> _discoverServices = const [];
   bool _showDiscoverAdBanner = true;
 
   // Pagination state
@@ -364,8 +370,15 @@ class _HomePageState extends State<HomePage>
   Widget _buildDiscoverPage(BuildContext context, AppLocalizations l10n) {
     final currentUserId = context.read<EnhancedAuthService>().user?.uid;
     final appUser = context.watch<EnhancedAuthService>().appUser;
-    final viewerLat = appUser?.homeAddress1Lat ?? appUser?.homeAddress2Lat;
-    final viewerLng = appUser?.homeAddress1Lng ?? appUser?.homeAddress2Lng;
+    final location = DiscoverLocation.valid(
+      appUser?.homeAddress1Lat, appUser?.homeAddress1Lng,
+    ) ?? DiscoverLocation.valid(appUser?.homeAddress2Lat, appUser?.homeAddress2Lng);
+    // A manually selected city takes precedence over a possibly distant saved address.
+    // City-only mode intentionally does not invent a GPS position.
+    final nearbyLocation = _nearbySort && _cityFilter == null ? location : null;
+    // Keep existing saved-address distance badges in the default view; opting
+    // into nearby changes ordering only. City-only mode has no GPS distance.
+    final viewerLocation = _nearbySort ? nearbyLocation : location;
 
     return Scaffold(
       appBar: CustomAppBar(
@@ -450,63 +463,21 @@ class _HomePageState extends State<HomePage>
       body: Column(
         children: [
           _buildDiscoverFilterBar(),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            switchInCurve: Curves.easeOutCubic,
-            switchOutCurve: Curves.easeInCubic,
-            transitionBuilder: (child, animation) {
-              final offset = Tween<Offset>(
-                begin: const Offset(0, -0.08),
-                end: Offset.zero,
-              ).animate(animation);
-              return SizeTransition(
-                sizeFactor: animation,
-                axisAlignment: -1.0,
-                child: SlideTransition(position: offset, child: child),
-              );
-            },
-            child: _showDiscoverAdBanner
-                ? AdminAdBanner(
-                    key: const ValueKey('discover_ad_banner_visible'),
-                    onCycleCompleted: _handleDiscoverAdCycleCompleted,
-                  )
-                : const SizedBox.shrink(
-                    key: ValueKey('discover_ad_banner_hidden'),
-                  ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                _tr('عدد النتائج: $_discoverResultCount',
-                    'Results: $_discoverResultCount'),
-                style: AppTextStyles.bodySmall.copyWith(
-                  color: Theme.of(context).textTheme.bodySmall?.color,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
           // Products Grid
           Expanded(
             child: Consumer<ProductService>(
               builder: (context, productService, _) {
-                if (productService.isLoading) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-
-                var products = productService.products;
+                final products = productService.products;
 
                 return StreamBuilder<List<Service>>(
-                  stream: _serviceService.streamServices(),
+                  stream: _discoverServiceStream,
                   builder: (context, serviceSnapshot) {
-                    if (serviceSnapshot.connectionState ==
-                        ConnectionState.waiting) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-
+                    final loading = productService.isLoading ||
+                        (serviceSnapshot.connectionState == ConnectionState.waiting &&
+                         !serviceSnapshot.hasData);
+                    final serviceError = serviceSnapshot.hasError;
                     final services = serviceSnapshot.data ?? <Service>[];
+                    _discoverServices = services;
 
                     // Combine services and products into a single list
                     final List<Object> combinedItems = [
@@ -521,6 +492,7 @@ class _HomePageState extends State<HomePage>
                       if (!_matchesTypeFilter(item)) {
                         return false;
                       }
+                      if (!_shortcut.matches(product: item is Product, category: item is Product ? item.category : null)) return false;
                       if (!_matchesPriceFilter(item)) {
                         return false;
                       }
@@ -557,9 +529,7 @@ class _HomePageState extends State<HomePage>
                           ? (b.boostUntil != null && b.boostUntil!.isAfter(now))
                           : ((b as Service).boostUntil != null &&
                               (b).boostUntil!.isAfter(now));
-                      if (boostA != boostB) {
-                        return boostB ? 1 : -1;
-                      }
+
 
                       final idA = a is Product ? a.id : (a as Service).id;
                       final idB = b is Product ? b.id : (b as Service).id;
@@ -574,45 +544,16 @@ class _HomePageState extends State<HomePage>
                       // Mix quality score (60%) with seeded random (40%)
                       final scoreA = baseA * 0.6 + (randomOffsets[idA] ?? 0.0);
                       final scoreB = baseB * 0.6 + (randomOffsets[idB] ?? 0.0);
-                      return scoreB.compareTo(scoreA);
-                    });
-
-                    if (_discoverResultCount != filteredItems.length) {
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted) {
-                          setState(() {
-                            _discoverResultCount = filteredItems.length;
-                          });
-                        }
-                      });
-                    }
-
-                    if (filteredItems.isEmpty) {
-                      return Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.shopping_bag_outlined,
-                              size: 64,
-                              color:
-                                  Theme.of(context).textTheme.bodySmall?.color,
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              _tr('لا توجد منتجات أو خدمات بعد',
-                                  'No products or services found'),
-                              style: AppTextStyles.titleMedium.copyWith(
-                                color: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.color,
-                              ),
-                            ),
-                          ],
-                        ),
+                      double? distance(Object item) => item is Product
+                          ? viewerLocation?.distanceTo(item.locationLat, item.locationLng)
+                          : viewerLocation?.distanceTo((item as Service).locationLat, item.locationLng);
+                      return compareDiscoverPriority(
+                        boostedA: boostA, boostedB: boostB,
+                        nearby: nearbyLocation != null,
+                        distanceA: distance(a), distanceB: distance(b),
+                        scoreA: scoreA, scoreB: scoreB,
                       );
-                    }
+                    });
 
                     final int itemCount = filteredItems.length;
 
@@ -626,89 +567,71 @@ class _HomePageState extends State<HomePage>
                         return CustomScrollView(
                           controller: _scrollController,
                           slivers: [
+                            SliverToBoxAdapter(child: _discoverHeader(
+                              location: location,
+                            )),
+                            SliverToBoxAdapter(
+                              key: const ValueKey('discover_editorial_picks'),
+                              child: EditorialPicksSection(
+                                items: filteredItems,
+                                itemBuilder: (context, item) => _buildDiscoverPostCard(
+                                  context, item, currentUserId: currentUserId,
+                                  viewerLocation: viewerLocation,
+                                ),
+                              ),
+                            ),
+                            SliverToBoxAdapter(
+                              child: _discoverResultsHeading(loading ? null : itemCount),
+                            ),
+                            if (loading)
+                              const SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: Center(child: CircularProgressIndicator()),
+                                ),
+                              ),
+                            if (serviceError)
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Text(_tr(
+                                    'تعذر تحميل الخدمات حالياً. المنتجات المتاحة تظهر أدناه.',
+                                    'Services could not load. Available products appear below.',
+                                  )),
+                                ),
+                              ),
+                            if (!loading && itemCount == 0)
+                              SliverPadding(
+                                padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 16),
+                                sliver: SliverToBoxAdapter(
+                                  child: Column(children: [
+                                    Icon(Icons.shopping_bag_outlined, size: 56,
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant),
+                                    const SizedBox(height: 12),
+                                    Text(_tr('لا توجد منتجات أو خدمات بهذه التصفية', 'No matching products or services'),
+                                      textAlign: TextAlign.center),
+                                    TextButton(onPressed: _resetDiscoverFilters,
+                                      child: Text(_tr('إعادة ضبط', 'Reset filters'))),
+                                  ]),
+                                ),
+                              ),
                             SliverPadding(
-                              padding: const EdgeInsets.all(16),
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
                               sliver: SliverGrid(
                                 gridDelegate:
-                                    const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 2,
-                                  childAspectRatio: 0.72,
+                                    SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: 260,
+                                  mainAxisExtent: (MediaQuery.sizeOf(context).width < 360 ? 218.0 : 245.0) +
+                                      100 * (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0, 2).toDouble(),
                                   crossAxisSpacing: 12,
                                   mainAxisSpacing: 12,
                                 ),
                                 delegate: SliverChildBuilderDelegate(
                                   (context, index) {
-                                    final item = filteredItems[index];
-
-                                    if (item is Service) {
-                                      item.isFavorite = currentUserId != null &&
-                                          item.savedBy.contains(currentUserId);
-                                      item.isLiked = currentUserId != null &&
-                                          item.likedBy.contains(currentUserId);
-                                      return DiscoverPostCard(
-                                        service: item,
-                                        distanceKm: _distanceKm(
-                                          fromLat: viewerLat,
-                                          fromLng: viewerLng,
-                                          toLat: item.locationLat,
-                                          toLng: item.locationLng,
-                                        ),
-                                        onTap: () {
-                                          _incrementServiceViewCount(item.id);
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (context) =>
-                                                  ServiceDetailsPage(
-                                                      service: item),
-                                            ),
-                                          );
-                                        },
-                                        onFavoriteTap: (isFavorite) async {
-                                          return _toggleServiceSaved(
-                                              item, isFavorite);
-                                        },
-                                        onLikeTap: (isLiked) async {
-                                          return _toggleServiceLike(
-                                              item, isLiked);
-                                        },
-                                      );
-                                    }
-
-                                    final product = item as Product;
-                                    product.isFavorite =
-                                        currentUserId != null &&
-                                            product.savedBy
-                                                .contains(currentUserId);
-                                    product.isLiked = currentUserId != null &&
-                                        product.likedBy.contains(currentUserId);
-                                    return DiscoverPostCard(
-                                      product: product,
-                                      distanceKm: _distanceKm(
-                                        fromLat: viewerLat,
-                                        fromLng: viewerLng,
-                                        toLat: product.locationLat,
-                                        toLng: product.locationLng,
-                                      ),
-                                      onTap: () {
-                                        _incrementProductViewCount(product.id);
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (context) =>
-                                                ProductDetailsPage(
-                                                    product: product),
-                                          ),
-                                        );
-                                      },
-                                      onFavoriteTap: (isFavorite) async {
-                                        return _toggleProductSaved(
-                                            product, isFavorite);
-                                      },
-                                      onLikeTap: (isLiked) async {
-                                        return _toggleProductLike(
-                                            product, isLiked);
-                                      },
+                                    return _buildDiscoverPostCard(
+                                      context, filteredItems[index],
+                                      currentUserId: currentUserId,
+                                      viewerLocation: viewerLocation,
                                     );
                                   },
                                   childCount: showCount,
@@ -742,6 +665,160 @@ class _HomePageState extends State<HomePage>
         ],
       ),
     );
+  }
+
+  Widget _buildDiscoverPostCard(
+    BuildContext context,
+    Object item, {
+    required String? currentUserId,
+    required DiscoverLocation? viewerLocation,
+  }) {
+
+    if (item is Service) {
+      item.isFavorite = currentUserId != null &&
+          item.savedBy.contains(currentUserId);
+      item.isLiked = currentUserId != null &&
+          item.likedBy.contains(currentUserId);
+      return DiscoverPostCard(
+        service: item,
+        key: ValueKey('service:${item.id}'),
+        distanceKm: viewerLocation?.distanceTo(item.locationLat, item.locationLng),
+        onTap: () {
+          _incrementServiceViewCount(item.id);
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) =>
+                  ServiceDetailsPage(
+                      service: item),
+            ),
+          );
+        },
+        onFavoriteTap: (isFavorite) async {
+          return _toggleServiceSaved(
+              item, isFavorite);
+        },
+        onLikeTap: (isLiked) async {
+          return _toggleServiceLike(
+              item, isLiked);
+        },
+      );
+    }
+
+    final product = item as Product;
+    product.isFavorite =
+        currentUserId != null &&
+            product.savedBy
+                .contains(currentUserId);
+    product.isLiked = currentUserId != null &&
+        product.likedBy.contains(currentUserId);
+    return DiscoverPostCard(
+      product: product,
+      key: ValueKey('product:${product.id}'),
+      distanceKm: viewerLocation?.distanceTo(product.locationLat, product.locationLng),
+      onTap: () {
+        _incrementProductViewCount(product.id);
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) =>
+                ProductDetailsPage(
+                    product: product),
+          ),
+        );
+      },
+      onFavoriteTap: (isFavorite) async {
+        return _toggleProductSaved(
+            product, isFavorite);
+      },
+      onLikeTap: (isLiked) async {
+        return _toggleProductLike(
+            product, isLiked);
+      },
+    );
+  }
+
+  Widget _discoverHeader({required DiscoverLocation? location}) {
+    final nearbyCity = _cityFilter;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DiscoverQuickControls(
+          selected: _shortcut,
+          onCategory: _selectDiscoverShortcut,
+          nearby: _nearbySort,
+          hasSavedLocation: location != null && nearbyCity == null,
+          city: nearbyCity == null ? null : _cityDisplayName(nearbyCity),
+          onCity: () => _pickCityFilter(),
+          onNearby: () async {
+            if (_nearbySort) {
+              setState(() => _nearbySort = false);
+            } else if (location != null || _cityFilter != null) {
+              setState(() => _nearbySort = true);
+            } else {
+              await _pickCityFilter();
+              if (mounted && _cityFilter != null) setState(() => _nearbySort = true);
+            }
+          },
+        ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) {
+              final offset = Tween<Offset>(
+                begin: const Offset(0, -0.08),
+                end: Offset.zero,
+              ).animate(animation);
+              return SizeTransition(
+                sizeFactor: animation,
+                axisAlignment: -1.0,
+                child: SlideTransition(position: offset, child: child),
+              );
+            },
+            child: _showDiscoverAdBanner
+                ? AdminAdBanner(
+                    key: const ValueKey('discover_ad_banner_visible'),
+                    onCycleCompleted: _handleDiscoverAdCycleCompleted,
+                  )
+                : const SizedBox.shrink(
+                    key: ValueKey('discover_ad_banner_hidden'),
+                  ),
+          ),
+
+      ],
+    );
+  }
+
+  Widget _discoverResultsHeading(int? count) {
+    return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 4),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                _nearbySort
+                    ? _tr('الأقرب إليك', 'Nearest to you')
+                    : _tr('منتجات وخدمات جديدة', 'Products and services'),
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            Text(count == null ? _tr('جارٍ التحميل', 'Loading') : _tr('$count نتيجة', '$count results'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+          ]),
+        );
+  }
+
+  void _selectDiscoverShortcut(DiscoverShortcut shortcut) {
+    setState(() {
+      _shortcut = shortcut;
+      _typeFilter = shortcut == DiscoverShortcut.all
+          ? _DiscoverTypeFilter.both
+          : shortcut == DiscoverShortcut.services
+              ? _DiscoverTypeFilter.services
+              : _DiscoverTypeFilter.products;
+    });
   }
 
   Widget _buildDiscoverFilterBar() {
@@ -878,6 +955,9 @@ class _HomePageState extends State<HomePage>
     if (selected == null) return;
     setState(() {
       _typeFilter = selected;
+      _shortcut = selected == _DiscoverTypeFilter.services
+          ? DiscoverShortcut.services
+          : DiscoverShortcut.all;
     });
   }
 
@@ -913,9 +993,9 @@ class _HomePageState extends State<HomePage>
 
   Future<void> _pickCityFilter() async {
     final productService = context.read<ProductService>();
-    final services = await _serviceService.streamServices().first;
+    final services = _discoverServices;
 
-    final citiesSet = <String>{};
+    final citiesSet = <String>{for (final city in IraqGovernorates.all) city.nameEnglish};
     for (final p in productService.products) {
       final c = p.city.trim();
       if (c.isNotEmpty) citiesSet.add(c);
@@ -924,7 +1004,11 @@ class _HomePageState extends State<HomePage>
       final c = s.city.trim();
       if (c.isNotEmpty) citiesSet.add(c);
     }
-    final cities = citiesSet.toList()..sort();
+    final unique = <String, String>{};
+    for (final city in citiesSet) {
+      unique.putIfAbsent(canonicalDiscoverCity(city), () => city);
+    }
+    final cities = unique.values.toList()..sort();
 
     if (!mounted) return;
 
@@ -978,7 +1062,7 @@ class _HomePageState extends State<HomePage>
                     itemCount: cities.length,
                     itemBuilder: (context, index) {
                       final city = cities[index];
-                      final isSelected = _cityFilter == city;
+                      final isSelected = _cityFilter != null && canonicalDiscoverCity(_cityFilter!) == canonicalDiscoverCity(city);
                       return ListTile(
                         title: Text(_cityDisplayName(city)),
                         trailing: isSelected
@@ -996,11 +1080,12 @@ class _HomePageState extends State<HomePage>
       },
     );
 
-    if (result == null) return;
+    if (!mounted || result == null) return;
 
     setState(() {
       if (result == '__clear__') {
         _cityFilter = null;
+        _nearbySort = false;
       } else {
         _cityFilter = result;
       }
@@ -1101,11 +1186,16 @@ class _HomePageState extends State<HomePage>
   };
 
   String _cityDisplayName(String raw) {
+    if (!_isArabic) return raw;
+    final canonical = canonicalDiscoverCity(raw);
+    for (final city in IraqGovernorates.all) {
+      if (city.nameEnglish.toLowerCase() == canonical) return city.nameArabic;
+    }
     return _cityToArabic[raw.trim().toLowerCase()] ?? raw;
   }
 
   String _normalizeCity(String raw) {
-    return raw.trim().toLowerCase();
+    return canonicalDiscoverCity(raw);
   }
 
   bool _matchesCityFilter(Object item) {
@@ -1122,6 +1212,9 @@ class _HomePageState extends State<HomePage>
       _typeFilter = _DiscoverTypeFilter.both;
       _priceFilter = _DiscoverPriceFilter.all;
       _cityFilter = null;
+      _shortcut = DiscoverShortcut.all;
+      _nearbySort = false;
+      _searchController.clear();
     });
   }
 
@@ -2027,30 +2120,6 @@ class _HomePageState extends State<HomePage>
       ),
     );
   }
-
-  double? _distanceKm({
-    required double? fromLat,
-    required double? fromLng,
-    required double? toLat,
-    required double? toLng,
-  }) {
-    if (fromLat == null || fromLng == null || toLat == null || toLng == null) {
-      return null;
-    }
-
-    const earthRadiusKm = 6371.0;
-    final dLat = _degToRad(toLat - fromLat);
-    final dLng = _degToRad(toLng - fromLng);
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
-        math.cos(_degToRad(fromLat)) *
-            math.cos(_degToRad(toLat)) *
-            math.sin(dLng / 2) *
-            math.sin(dLng / 2);
-    final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
-    return earthRadiusKm * c;
-  }
-
-  double _degToRad(double deg) => deg * math.pi / 180;
 
   double _productDiscoverScore(Product product) {
     if (product.discoverScore > 0) return product.discoverScore;

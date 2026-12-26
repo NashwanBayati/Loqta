@@ -1,0 +1,12 @@
+{
+  "name": "loqta-editorial-rules-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test editorial.rules.test.mjs"
+  },
+  "dependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.0.0"
+  }
+}

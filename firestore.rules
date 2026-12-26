@@ -89,6 +89,53 @@ service cloud.firestore {
       allow update, delete: if isServiceOwner() || isAdmin();
     }
 
+    // Editorial metadata is separate from seller-controlled paid boosts.
+    function editorialListingExists(data) {
+      return (data.listingType == 'product' &&
+          exists(/databases/$(database)/documents/products/$(data.listingId)) &&
+          editorialProductEligible(get(/databases/$(database)/documents/products/$(data.listingId)).data)) ||
+        (data.listingType == 'service' &&
+          exists(/databases/$(database)/documents/services/$(data.listingId)) &&
+          editorialServiceEligible(get(/databases/$(database)/documents/services/$(data.listingId)).data));
+    }
+    function editorialProductEligible(data) {
+      return data.name is string && data.name.size() > 0 &&
+        data.get('isInStock', true) == true &&
+        (data.get('expiresAt', null) == null ||
+          (data.expiresAt is timestamp && data.expiresAt > request.time));
+    }
+    function editorialServiceEligible(data) {
+      return data.title is string && data.title.size() > 0 &&
+        (data.get('expiresAt', null) == null ||
+          (data.expiresAt is timestamp && data.expiresAt > request.time));
+    }
+    function validEditorialPick(pickId, data) {
+      return data.keys().hasAll(['listingType', 'listingId', 'startsAt', 'expiresAt']) &&
+        data.keys().hasOnly(['listingType', 'listingId', 'startsAt', 'expiresAt']) &&
+        data.listingType in ['product', 'service'] &&
+        data.listingId is string && data.listingId.matches('^[A-Za-z0-9_-]{1,128}$') &&
+        pickId == data.listingType + '_' + data.listingId &&
+        data.startsAt is timestamp && data.expiresAt is timestamp &&
+        data.startsAt <= request.time + duration.value(30, 'd') &&
+        data.expiresAt > request.time && data.expiresAt > data.startsAt &&
+        data.expiresAt <= data.startsAt + duration.value(30, 'd') &&
+        editorialListingExists(data);
+    }
+    function isEditorialAdmin() {
+      return isAdmin() && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+    match /editorial_picks/{pickId} {
+      // Only public type/id and scheduling timestamps are stored here.
+      allow read: if true;
+      allow create: if isEditorialAdmin() && validEditorialPick(pickId, request.resource.data) &&
+        request.resource.data.startsAt >= request.time - duration.value(5, 'm');
+      allow update: if isEditorialAdmin() && validEditorialPick(pickId, request.resource.data) &&
+        (request.resource.data.startsAt == resource.data.startsAt ||
+          request.resource.data.startsAt >= request.time - duration.value(5, 'm'));
+      // Cleanup works even if the original listing was deleted or expired.
+      allow delete: if isEditorialAdmin();
+    }
+
     match /admin_ads/{adId} {
       allow read: if true;
       allow create, update, delete: if isAdmin();

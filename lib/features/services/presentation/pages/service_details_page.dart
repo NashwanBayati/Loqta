@@ -9,6 +9,9 @@ import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/service.dart';
+import '../../../../core/services/editorial_picks_service.dart';
+import '../../../../core/widgets/editorial_admin_action.dart';
+import '../../../../core/widgets/paid_boost_confirmation.dart';
 import '../../../../core/services/coin_service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../../core/services/service_service.dart';
@@ -36,6 +39,13 @@ class ServiceDetailsPage extends StatefulWidget {
 
 class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
   bool _isLiked = false;
+  bool _boostBusy = false;
+
+  bool _canEditEditorial() {
+    final auth = context.read<EnhancedAuthService>();
+    return auth.user != null && !auth.isGuest && auth.appUser?.isAdmin == true &&
+      auth.appUser?.userId == auth.user?.uid;
+  }
   bool _isLiking = false;
   int _likeCount = 0;
   int _currentImageIndex = 0;
@@ -78,6 +88,10 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
       appBar: CustomAppBar(
         title: service.title,
         actions: [
+          if (_canEditEditorial())
+            EditorialAdminAction(kind: EditorialListingKind.service,
+              listingId: service.id, title: service.title,
+              stillAuthorized: _canEditEditorial),
           IconButton(
             icon: Icon(
               _isLiked ? Icons.thumb_up : Icons.thumb_up_outlined,
@@ -385,15 +399,19 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
                       width: double.infinity,
                       child: OutlinedButton.icon(
                         icon: const Icon(Icons.rocket_launch),
-                        label: Text(_tr(context, 'روّج الخدمة (30 عملة)',
-                            'Boost Service (30 coins)')),
-                        onPressed: () async {
+                        label: Text(_tr(context, 'ترويج مدفوع (30 عملة)',
+                            'Paid boost (30 coins)')),
+                        onPressed: _boostBusy ? null : () async {
+                          if (_boostBusy) return;
                           final userId =
                               context.read<EnhancedAuthService>().user?.uid;
                           if (userId == null) return;
-                          final result = await context
-                              .read<CoinService>()
-                              .boostServicePost(
+                          setState(() => _boostBusy = true);
+                          try {
+                          final coinService = context.read<CoinService>();
+                          final ok = await confirmPaidBoost(context, balance: coinService.isLoading ? null : coinService.coins);
+                          if (!ok || !mounted || context.read<EnhancedAuthService>().user?.uid != userId) return;
+                          final result = await coinService.boostServicePost(
                                 userId: userId,
                                 serviceId: service.id,
                               );
@@ -416,6 +434,10 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
                                               'Could not complete action');
                           ScaffoldMessenger.of(context)
                               .showSnackBar(SnackBar(content: Text(msg)));
+                          } catch (_) {
+                            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text(_tr(context,'تعذر تنفيذ العملية','Could not complete action'))));
+                          } finally { if (mounted) setState(() => _boostBusy = false); }
                         },
                       ),
                     ),
