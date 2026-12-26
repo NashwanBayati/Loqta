@@ -94,6 +94,7 @@ class Service {
 
     return Service(
       id: json['id'] as String,
+      categoryId: json['categoryId'] as String?,
       ownerId: json['ownerId'] as String? ?? '',
       images: (json['images'] as List<dynamic>?)?.cast<String>() ?? [],
       title: json['title'] as String? ?? '',
@@ -113,11 +114,13 @@ class Service {
       postedAt: parseDate(json['postedAt']),
       isFavorite: json['isFavorite'] as bool? ?? false,
       isLiked: json['isLiked'] as bool? ?? false,
-      savedBy: (json['savedBy'] as List<dynamic>?)?.cast<String>() ??
+      savedBy:
+          (json['savedBy'] as List<dynamic>?)?.cast<String>() ??
           (json['likedBy'] as List<dynamic>?)?.cast<String>() ??
           const [],
       likedBy: (json['likedBy'] as List<dynamic>?)?.cast<String>() ?? const [],
-      likeCount: (json['likeCount'] as num?)?.toInt() ??
+      likeCount:
+          (json['likeCount'] as num?)?.toInt() ??
           ((json['likedBy'] as List<dynamic>?)?.length ?? 0),
       viewCount: json['viewCount'] as int? ?? 0,
       relevanceScore: (json['relevanceScore'] as num?)?.toDouble() ?? 50,
@@ -134,6 +137,7 @@ class Service {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'categoryId': categoryId,
       'ownerId': ownerId,
       'images': images,
       'title': title,
@@ -169,6 +173,7 @@ class Service {
   }
 
   Service copyWith({
+    String? categoryId,
     String? id,
     String? ownerId,
     List<String>? images,
@@ -203,6 +208,7 @@ class Service {
     DateTime? boostUntil,
   }) {
     return Service(
+      categoryId: categoryId ?? this.categoryId,
       id: id ?? this.id,
       ownerId: ownerId ?? this.ownerId,
       images: images ?? this.images,

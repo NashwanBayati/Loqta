@@ -1,775 +1,638 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:provider/provider.dart';
-import 'dart:typed_data';
+import 'dart:convert';
 
-import '../../../../core/services/product_service.dart';
-import '../../../../core/services/enhanced_auth_service.dart';
-import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/coin_service.dart';
-import '../../../../core/theme/app_text_styles.dart';
-import '../../../../core/widgets/custom_button.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
 import '../../../../core/constants/iraq_governorates.dart';
+import '../../../../core/models/listing_publish_model.dart';
+import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/services/product_service.dart';
+import '../../../../core/widgets/guided_listing_scaffold.dart';
+import '../../../../core/widgets/listing_photos_editor.dart';
 
 class ProductUploadPage extends StatefulWidget {
-  const ProductUploadPage({Key? key}) : super(key: key);
-
+  const ProductUploadPage({super.key});
   @override
   State<ProductUploadPage> createState() => _ProductUploadPageState();
 }
 
 class _ProductUploadPageState extends State<ProductUploadPage> {
-  final _nameController = TextEditingController();
-  final _descriptionController = TextEditingController();
-  final _priceController = TextEditingController();
-  final _brandController = TextEditingController();
-  final _colorController = TextEditingController();
-  final _kmController = TextEditingController();
-  final _compatibleCarsController = TextEditingController();
-  final _houseAreaController = TextEditingController();
-  final _houseRoomsController = TextEditingController();
-  final _houseBathroomsController = TextEditingController();
-  final _clothesSizeController = TextEditingController();
-  final _clothesMaterialController = TextEditingController();
-  final _deliveryPriceController = TextEditingController();
-  final _formKey = GlobalKey<FormState>();
-
-  final List<XFile> _selectedImages = [];
-  // Bytes for preview on web and native alike.
-  final List<Uint8List?> _selectedImageBytes = [];
-  final ImagePicker _imagePicker = ImagePicker();
-  String _category = 'cars';
-  String _condition = 'used';
+  final _form = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _description = TextEditingController();
+  final _price = TextEditingController();
+  final _brand = TextEditingController();
+  final _color = TextEditingController();
+  final _km = TextEditingController();
+  final _compatibleCars = TextEditingController();
+  final _houseArea = TextEditingController();
+  final _houseRooms = TextEditingController();
+  final _houseBathrooms = TextEditingController();
+  final _clothesSize = TextEditingController();
+  final _clothesMaterial = TextEditingController();
+  final _deliveryPrice = TextEditingController();
+  List<ListingPhoto> _photos = [];
+  bool _photosBusy = false;
+  String? _category;
+  String? _city;
+  String? _condition;
   String _listingMode = 'sell';
   String _deliveryMode = 'no_delivery';
-  String _deliveryPriceCurrency = 'IQD';
-  bool _deliveryPriceByAgreement = false;
-  String _currency = 'USD';
-  String _selectedCity = 'Baghdad';
+  bool _deliveryByAgreement = true;
+  String _currency = 'IQD';
+  String _deliveryCurrency = 'IQD';
+  String? _draftId;
+  String? _submittedFingerprint;
 
-  void _syncConditionWithLocale() {
-    if (_isArabic) {
-      if (_condition == 'new' || _condition == 'جديد') {
-        _condition = 'جديد';
-      } else if (_condition == 'used' || _condition == 'مستعمل') {
-        _condition = 'مستعمل';
-      } else {
-        _condition = 'يحتاج صيانة';
-      }
-    } else {
-      if (_condition == 'جديد' || _condition == 'new') {
-        _condition = 'new';
-      } else if (_condition == 'مستعمل' || _condition == 'used') {
-        _condition = 'used';
-      } else {
-        _condition = 'needs_repair';
-      }
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncConditionWithLocale();
-  }
-
-
-  bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
-  String _tr(String ar, String en) => _isArabic ? ar : en;
-
+  bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  String _tr(String ar, String en) => _ar ? ar : en;
   Map<String, String> get _categories => {
-        'cars': _tr('سيارات', 'Cars'),
-        'houses': _tr('عقارات', 'Real Estate'),
-        'clothes': _tr('ملابس', 'Clothes'),
-        'electronics': _tr('إلكترونيات', 'Electronics'),
-        'home': _tr('منزل ومطبخ', 'Home & Kitchen'),
-        'other': _tr('أخرى', 'Other'),
-      };
-
-  Map<String, String> get _cities {
-    Map<String, String> cities = {};
-    for (var gov in IraqGovernorates.all) {
-      cities[gov.nameEnglish] = _isArabic ? gov.nameArabic : gov.nameEnglish;
-    }
-    return cities;
-  }
-
+    'cars': _tr('سيارات', 'Cars'),
+    'houses': _tr('عقارات', 'Real estate'),
+    'clothes': _tr('ملابس', 'Clothing'),
+    'electronics': _tr('إلكترونيات', 'Electronics'),
+    'home': _tr('منزل ومطبخ', 'Home & kitchen'),
+    'other': _tr('أخرى', 'Other'),
+  };
+  Map<String, String> get _cities => {
+    for (final gov in IraqGovernorates.all)
+      gov.nameEnglish: _ar ? gov.nameArabic : gov.nameEnglish,
+  };
+  Map<String, String> get _conditions => {
+    'new': _tr('جديد', 'New'),
+    'used': _tr('مستعمل', 'Used'),
+    'needs_repair': _tr('يحتاج صيانة', 'Needs repair'),
+  };
+  Map<String, String> get _modes => {
+    'sell': _tr('للبيع', 'For sale'),
+    'rent': _tr('للإيجار', 'For rent'),
+    'both': _tr('للبيع أو للإيجار', 'Sale or rent'),
+  };
+  Map<String, String> get _currencies => {
+    'IQD': _tr('دينار عراقي (IQD)', 'Iraqi dinar (IQD)'),
+    'USD': _tr('دولار (USD)', 'US dollar (USD)'),
+  };
+  List<TextEditingController> get _controllers => [
+    _name,
+    _description,
+    _price,
+    _brand,
+    _color,
+    _km,
+    _compatibleCars,
+    _houseArea,
+    _houseRooms,
+    _houseBathrooms,
+    _clothesSize,
+    _clothesMaterial,
+    _deliveryPrice,
+  ];
+  bool _hasChanges() =>
+      _photos.isNotEmpty ||
+      _category != null ||
+      _city != null ||
+      _condition != null ||
+      _currency != 'IQD' ||
+      _listingMode != 'sell' ||
+      _deliveryMode != 'no_delivery' ||
+      _controllers.any((c) => c.text.trim().isNotEmpty);
   @override
   void dispose() {
-    _nameController.dispose();
-    _descriptionController.dispose();
-    _priceController.dispose();
-    _brandController.dispose();
-    _colorController.dispose();
-    _kmController.dispose();
-    _compatibleCarsController.dispose();
-    _houseAreaController.dispose();
-    _houseRoomsController.dispose();
-    _houseBathroomsController.dispose();
-    _clothesSizeController.dispose();
-    _clothesMaterialController.dispose();
-    _deliveryPriceController.dispose();
+    for (final c in _controllers) {
+      c.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> _pickImageFromGallery() async {
-    try {
-      if (_selectedImages.length >= 3) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('الحد الأقصى 3 صور فقط')),
-        );
-        return;
-      }
-      final remaining = 3 - _selectedImages.length;
-      final List<XFile> images = await _imagePicker.pickMultiImage(
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 80,
+  void _message(String ar, String en) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(_tr(ar, en))));
+  bool _member(EnhancedAuthService auth) =>
+      auth.user != null && !auth.user!.isAnonymous && !auth.isGuest;
+  bool _validate() {
+    if (_photosBusy) {
+      _message(
+        'انتظر حتى تكتمل معاينة الصور.',
+        'Wait for the photo selection to finish.',
       );
-
-      if (images.isNotEmpty) {
-        final picked = images.take(remaining).toList();
-        final pickedBytes = <Uint8List?>[];
-        for (final img in picked) {
-          try {
-            pickedBytes.add(await img.readAsBytes());
-          } catch (_) {
-            pickedBytes.add(null);
-          }
-        }
-        if (!mounted) return;
-        setState(() {
-          _selectedImages.addAll(picked);
-          _selectedImageBytes.addAll(pickedBytes);
-        });
-
-        if (images.length > remaining) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('تم إضافة أول 3 صور فقط')),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('Error picking image: $e');
+      return false;
     }
+    if (_photos.isEmpty) {
+      _message('أضف صورة واحدة على الأقل.', 'Add at least one photo.');
+      return false;
+    }
+    return _form.currentState?.validate() ?? false;
   }
 
-  Future<void> _pickImageFromCamera() async {
-    try {
-      if (_selectedImages.length >= 3) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('الحد الأقصى 3 صور فقط')),
-        );
-        return;
-      }
-      final XFile? image = await _imagePicker.pickImage(
-        source: ImageSource.camera,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 80,
-      );
-      if (image != null) {
-        Uint8List? bytes;
-        try {
-          bytes = await image.readAsBytes();
-        } catch (_) {
-          bytes = null;
-        }
-        if (!mounted) return;
-        setState(() {
-          _selectedImages.add(image);
-          _selectedImageBytes.add(bytes);
-        });
-      }
-    } catch (e) {
-      debugPrint('Error picking image: $e');
-    }
-  }
-
-  void _removeImage(int index) {
-    setState(() {
-      _selectedImages.removeAt(index);
-      if (index < _selectedImageBytes.length) {
-        _selectedImageBytes.removeAt(index);
-      }
-    });
-  }
-
-  Future<void> _uploadProduct(
-    ProductService productService,
-    EnhancedAuthService authService,
-  ) async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_selectedImages.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('اختر صورة واحدة على الأقل'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-
-    final name = _nameController.text.trim();
-    final description = _descriptionController.text.trim();
-    final price =
-        double.tryParse(_priceController.text.replaceAll(',', '.')) ?? 0;
-
+  Map<String, dynamic> _attributes() {
     final attributes = <String, dynamic>{
-      'city': _selectedCity,
-      'brand': _brandController.text.trim(),
-      'color': _colorController.text.trim(),
+      'city': _city!,
       'listingMode': _listingMode,
       'deliveryMode': _deliveryMode,
     };
-
-    if (_deliveryMode == 'delivery_available') {
-      attributes['deliveryPriceByAgreement'] = _deliveryPriceByAgreement;
-      attributes['deliveryPriceCurrency'] = _deliveryPriceCurrency;
-      if (!_deliveryPriceByAgreement) {
-        final deliveryPrice =
-            double.tryParse(_deliveryPriceController.text.replaceAll(',', '.'));
-        if (deliveryPrice != null && deliveryPrice > 0) {
-          attributes['deliveryPrice'] = deliveryPrice;
-        }
-      }
+    void add(String key, TextEditingController controller) {
+      if (controller.text.trim().isNotEmpty)
+        attributes[key] = controller.text.trim();
     }
 
+    add('brand', _brand);
+    add('color', _color);
     if (_category == 'cars') {
-      attributes['km'] = _kmController.text.trim();
-      attributes['compatibleCars'] = _compatibleCarsController.text.trim();
-    } else if (_category == 'houses') {
-      attributes['area'] = _houseAreaController.text.trim();
-      attributes['rooms'] = _houseRoomsController.text.trim();
-      attributes['bathrooms'] = _houseBathroomsController.text.trim();
-    } else if (_category == 'clothes') {
-      attributes['size'] = _clothesSizeController.text.trim();
-      attributes['material'] = _clothesMaterialController.text.trim();
-      attributes['sizes'] = _clothesSizeController.text.trim().isNotEmpty
-          ? <String>[_clothesSizeController.text.trim()]
-          : <String>[];
+      add('km', _km);
+      add('compatibleCars', _compatibleCars);
     }
-
-    final imageUrl = _selectedImages.isNotEmpty ? _selectedImages[0].path : '';
-
-    final success = await productService.uploadProduct(
-      name: name,
-      description: description,
-      price: price,
-      imageUrl: imageUrl,
-      images: _selectedImages.map((f) => f.path).toList(),
-      category: _category,
-      sellerId: authService.appUser?.userId ?? 'unknown',
-      sellerName: authService.appUser?.name ?? 'Unknown',
-      sellerAvatar: authService.appUser?.profileImageUrl ?? '',
-      city: _selectedCity,
-      brand: _brandController.text.trim(),
-      colors: _colorController.text.trim().isNotEmpty
-          ? <String>[_colorController.text.trim()]
-          : const <String>[],
-      currency: _currency,
-      condition: _condition,
-      attributes: attributes,
-    );
-
-    if (!mounted) return;
-
-    if (success) {
-      // Refresh products list
-      await productService.fetchProducts();
-      // Award coins for posting a product
-      final userId = authService.appUser?.userId;
-      if (userId != null && mounted) {
-        final productId = DateTime.now().millisecondsSinceEpoch.toString();
-        await context.read<CoinService>().awardPostProduct(userId, productId);
+    if (_category == 'houses') {
+      add('area', _houseArea);
+      add('rooms', _houseRooms);
+      add('bathrooms', _houseBathrooms);
+    }
+    if (_category == 'clothes') {
+      add('size', _clothesSize);
+      add('material', _clothesMaterial);
+      if (_clothesSize.text.trim().isNotEmpty)
+        attributes['sizes'] = [_clothesSize.text.trim()];
+    }
+    if (_deliveryMode == 'delivery_available') {
+      attributes['deliveryPriceByAgreement'] = _deliveryByAgreement;
+      if (!_deliveryByAgreement) {
+        attributes['deliveryPriceCurrency'] = _deliveryCurrency;
+        attributes['deliveryPrice'] = listingPrice(
+          _deliveryPrice.text,
+          _deliveryCurrency,
+          allowZero: true,
+        )!;
       }
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('تم رفع المنتج بنجاح!'),
-          backgroundColor: Colors.green,
-        ),
-      );
-      Navigator.pop(context);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(productService.errorMessage ?? 'خطأ في الرفع'),
-          backgroundColor: Colors.red,
-        ),
-      );
     }
+    return attributes;
+  }
+
+  Future<bool> _publish() async {
+    final auth = context.read<EnhancedAuthService>();
+    if (!_member(auth)) {
+      _message('سجل الدخول قبل نشر الإعلان.', 'Sign in before publishing.');
+      return false;
+    }
+    final amount = listingPrice(_price.text, _currency);
+    if (amount == null ||
+        _category == null ||
+        _city == null ||
+        _condition == null ||
+        _photos.isEmpty ||
+        (_deliveryMode == 'delivery_available' &&
+            !_deliveryByAgreement &&
+            listingPrice(
+                  _deliveryPrice.text,
+                  _deliveryCurrency,
+                  allowZero: true,
+                ) ==
+                null))
+      return false;
+    final fingerprint = jsonEncode([
+      _name.text.trim(),
+      _description.text.trim(),
+      amount,
+      _category,
+      _city,
+      _condition,
+      _currency,
+      _attributes(),
+      _photos.map((p) => p.path).toList(),
+    ]);
+    if (_submittedFingerprint != null && _submittedFingerprint != fingerprint) {
+      _message(
+        'تعذر تأكيد نتيجة المحاولة السابقة. راجع إعلاناتك قبل تغيير المسودة أو بدء إعلان آخر.',
+        'The previous attempt is unconfirmed. Check your listings before changing this draft or starting another.',
+      );
+      return false;
+    }
+    _submittedFingerprint = fingerprint;
+    final service = context.read<ProductService>();
+    _draftId ??= service.newListingDraftId();
+    final uid = auth.user!.uid;
+    final display = (auth.appUser?.name ?? auth.user?.displayName ?? '').trim();
+    final success = await service.uploadProduct(
+      draftId: _draftId,
+      name: _name.text.trim(),
+      description: _description.text.trim(),
+      price: amount,
+      imageUrl: _photos.first.path,
+      images: _photos.map((p) => p.path).toList(),
+      category: _category!,
+      sellerId: uid,
+      sellerName: display.isNotEmpty ? display : _tr('بائع', 'Seller'),
+      sellerAvatar: auth.appUser?.profileImageUrl ?? '',
+      city: _city!,
+      brand: _brand.text.trim(),
+      colors: _color.text.trim().isEmpty ? [] : [_color.text.trim()],
+      currency: _currency,
+      condition: _condition!,
+      attributes: _attributes(),
+    );
+    if (mounted) {
+      if (success)
+        _message('تم تأكيد نشر إعلانك.', 'Your listing was published.');
+      else
+        _message(
+          'لم يتأكد نشر الإعلان. راجع الاتصال وأعد المحاولة من هذه المسودة.',
+          'Publishing was not confirmed. Check your connection and retry this draft.',
+        );
+    }
+    return success;
+  }
+
+  Widget _field(
+    TextEditingController c,
+    String label, {
+    String? hint,
+    bool required = false,
+    int max = 120,
+    int lines = 1,
+    TextInputType? keyboard,
+    String? Function(String?)? validator,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextFormField(
+      controller: c,
+      maxLength: max,
+      maxLines: lines,
+      keyboardType: keyboard,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        counterText: '',
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      validator:
+          validator ??
+          (v) => required && (v ?? '').trim().isEmpty
+              ? _tr('هذا الحقل مطلوب', 'Required field')
+              : null,
+    ),
+  );
+  Widget _select(
+    String label,
+    String? value,
+    Map<String, String> options,
+    ValueChanged<String?> changed, {
+    bool required = true,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: DropdownButtonFormField<String>(
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: label,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      items: options.entries
+          .map(
+            (e) => DropdownMenuItem(
+              value: e.key,
+              child: Text(e.value, overflow: TextOverflow.ellipsis),
+            ),
+          )
+          .toList(),
+      onChanged: changed,
+      validator: (v) =>
+          required && v == null ? _tr('اختر قيمة', 'Choose an option') : null,
+    ),
+  );
+  Widget _money(
+    TextEditingController c,
+    String label,
+    String currency,
+    ValueChanged<String?> onCurrency, {
+    bool allowZero = false,
+  }) => LayoutBuilder(
+    builder: (context, constraints) {
+      final price = _field(
+        c,
+        label,
+        hint: _tr('مثال: 385000', 'e.g. 385000'),
+        keyboard: const TextInputType.numberWithOptions(decimal: true),
+        validator: (v) =>
+            listingPrice(v ?? '', currency, allowZero: allowZero) == null
+            ? _tr(
+                'أدخل مبلغاً صحيحاً بالعملة المختارة',
+                'Enter a valid amount in the selected currency',
+              )
+            : null,
+        max: 32,
+      );
+      final unit = _select(
+        _tr('العملة', 'Currency'),
+        currency,
+        _currencies,
+        onCurrency,
+      );
+      if (constraints.maxWidth < 350) return Column(children: [price, unit]);
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 3, child: price),
+          const SizedBox(width: 8),
+          Expanded(flex: 2, child: unit),
+        ],
+      );
+    },
+  );
+  Widget _editor() => Form(
+    key: _form,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _typeChip(),
+        const SizedBox(height: 14),
+        ListingPhotosEditor(
+          photos: _photos,
+          onChanged: (value) => setState(() => _photos = value),
+          onBusyChanged: (value) => _photosBusy = value,
+          requiredPhoto: true,
+        ),
+        const SizedBox(height: 18),
+        _field(
+          _name,
+          _tr('عنوان الإعلان *', 'Listing title *'),
+          hint: _tr(
+            'مثال: هاتف ذكي بحالة ممتازة',
+            'e.g. Smartphone in excellent condition',
+          ),
+          required: true,
+        ),
+        _select(
+          _tr('الفئة *', 'Category *'),
+          _category,
+          _categories,
+          (v) => setState(() => _category = v),
+        ),
+        _money(_price, _tr('السعر *', 'Price *'), _currency, (v) {
+          if (v != null) setState(() => _currency = v);
+        }),
+        _select(
+          _tr('حالة المنتج *', 'Item condition *'),
+          _condition,
+          _conditions,
+          (v) => setState(() => _condition = v),
+        ),
+        _select(
+          _tr('المحافظة *', 'Governorate *'),
+          _city,
+          _cities,
+          (v) => setState(() => _city = v),
+        ),
+        ListingInfoCard(
+          title: _tr('موقع الإعلان العام', 'Public listing location'),
+          body: _tr(
+            'نعرض المحافظة فقط، ولا نستخدم عنوان المنزل أو GPS. لا تضع معلومات اتصال أو عنواناً خاصاً في الوصف أو الصور.',
+            'Only the governorate is published; no home address or GPS. Keep personal contact and address information out of descriptions and photos.',
+          ),
+          icon: Icons.location_on_outlined,
+        ),
+        const SizedBox(height: 14),
+        _select(_tr('نوع العرض', 'Listing type'), _listingMode, _modes, (v) {
+          if (v != null) setState(() => _listingMode = v);
+        }),
+        _field(
+          _description,
+          _tr('الوصف *', 'Description *'),
+          required: true,
+          max: 2000,
+          lines: 4,
+          hint: _tr(
+            'اذكر حالة المنتج والتفاصيل المهمة.',
+            'Describe the condition and important details.',
+          ),
+        ),
+        _select(
+          _tr('التوصيل', 'Delivery'),
+          _deliveryMode,
+          {
+            'no_delivery': _tr('لا يوجد توصيل', 'No delivery'),
+            'delivery_available': _tr(
+              'التوصيل متاح بالاتفاق مع البائع',
+              'Delivery available by arrangement',
+            ),
+          },
+          (v) {
+            if (v != null) setState(() => _deliveryMode = v);
+          },
+        ),
+        if (_deliveryMode == 'delivery_available') ...[
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              _tr('تكلفة التوصيل حسب الاتفاق', 'Delivery fee by agreement'),
+            ),
+            value: _deliveryByAgreement,
+            onChanged: (v) => setState(() => _deliveryByAgreement = v ?? true),
+          ),
+          if (!_deliveryByAgreement)
+            _money(
+              _deliveryPrice,
+              _tr('تكلفة التوصيل', 'Delivery fee'),
+              _deliveryCurrency,
+              (v) {
+                if (v != null) setState(() => _deliveryCurrency = v);
+              },
+              allowZero: true,
+            ),
+        ],
+        ExpansionTile(
+          title: Text(
+            _tr('تفاصيل إضافية (اختياري)', 'Extra details (optional)'),
+          ),
+          children: [
+            _field(_brand, _tr('العلامة التجارية', 'Brand')),
+            _field(_color, _tr('اللون', 'Color')),
+            if (_category == 'cars') ...[
+              _field(
+                _km,
+                _tr('المسافة (كم)', 'Mileage (km)'),
+                keyboard: TextInputType.number,
+              ),
+              _field(
+                _compatibleCars,
+                _tr('متوافق مع السيارات', 'Compatible cars'),
+              ),
+            ],
+            if (_category == 'houses') ...[
+              _field(
+                _houseArea,
+                _tr('المساحة', 'Area'),
+                keyboard: TextInputType.number,
+              ),
+              _field(
+                _houseRooms,
+                _tr('عدد الغرف', 'Rooms'),
+                keyboard: TextInputType.number,
+              ),
+              _field(
+                _houseBathrooms,
+                _tr('الحمامات', 'Bathrooms'),
+                keyboard: TextInputType.number,
+              ),
+            ],
+            if (_category == 'clothes') ...[
+              _field(_clothesSize, _tr('المقاس', 'Size')),
+              _field(_clothesMaterial, _tr('الخامة', 'Material')),
+            ],
+          ],
+        ),
+        const SizedBox(height: 10),
+        ListingInfoCard(
+          title: _tr('الخطوة التالية: مراجعة الإعلان', 'Next: Review listing'),
+          body: _tr(
+            'لن ينشر شيء قبل أن تؤكد المعاينة.',
+            'Nothing is published before you confirm the preview.',
+          ),
+          icon: Icons.check_circle_outline,
+        ),
+      ],
+    ),
+  );
+  Widget _typeChip() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface,
+      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.inventory_2_outlined),
+        const SizedBox(width: 10),
+        Text(
+          _tr('نوع الإعلان: منتج', 'Listing type: Product'),
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ],
+    ),
+  );
+  Widget _review(BuildContext context) {
+    final attributes = _attributes();
+    final extras = {
+      _tr('العلامة', 'Brand'): attributes['brand'],
+      _tr('اللون', 'Color'): attributes['color'],
+      _tr('المسافة', 'Mileage'): attributes['km'],
+      _tr('متوافق مع', 'Compatible with'): attributes['compatibleCars'],
+      _tr('المساحة', 'Area'): attributes['area'],
+      _tr('الغرف', 'Rooms'): attributes['rooms'],
+      _tr('الحمامات', 'Bathrooms'): attributes['bathrooms'],
+      _tr('المقاس', 'Size'): attributes['size'],
+      _tr('الخامة', 'Material'): attributes['material'],
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListingReviewPhotos(photos: _photos),
+        const SizedBox(height: 18),
+        Text(
+          _name.text.trim(),
+          style: Theme.of(context).textTheme.headlineSmall
+              ?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        Text(
+          listingPriceLabel(listingPrice(_price.text, _currency)!, _currency),
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            color: Theme.of(context).colorScheme.primary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            Chip(label: Text(_categories[_category] ?? '')),
+            Chip(label: Text(_conditions[_condition] ?? '')),
+            Chip(label: Text(_modes[_listingMode] ?? '')),
+            Chip(
+              avatar: const Icon(Icons.location_on_outlined),
+              label: Text(_cities[_city] ?? ''),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(
+          _tr('الوصف', 'Description'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        Text(_description.text.trim()),
+        const SizedBox(height: 14),
+        Text(
+          _tr('التوصيل', 'Delivery'),
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        Text(
+          _deliveryMode == 'no_delivery'
+              ? _tr('لا يوجد توصيل', 'No delivery')
+              : _deliveryByAgreement
+              ? _tr('حسب الاتفاق مع البائع', 'By arrangement with seller')
+              : listingPriceLabel(
+                  listingPrice(
+                    _deliveryPrice.text,
+                    _deliveryCurrency,
+                    allowZero: true,
+                  )!,
+                  _deliveryCurrency,
+                ),
+        ),
+        for (final row in extras.entries)
+          if (row.value != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(row.key),
+              subtitle: Text('${row.value}'),
+            ),
+        const SizedBox(height: 12),
+        ListingInfoCard(
+          title: _tr('المعلومات العامة', 'Public information'),
+          body: _tr(
+            'سيظهر الإعلان وموقع المحافظة والصور والوصف فقط للجميع. التواصل يتم بالمراسلة داخل التطبيق.',
+            'The listing, governorate, photos and description are public. Contact takes place through in-app messaging.',
+          ),
+          icon: Icons.shield_outlined,
+        ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: _isArabic ? TextDirection.rtl : TextDirection.ltr,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(_tr('رفع منتج جديد', 'Share New Product')),
-          elevation: 0,
-          backgroundColor: Theme.of(context).colorScheme.primary,
-        ),
-        body: Consumer2<ProductService, EnhancedAuthService>(
-          builder: (context, productService, authService, child) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Bilderbereich wie Dienst
-                    const Text(
-                      'الصور (مطلوبة - صورة واحدة على الأقل، حتى 3 صور)',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Column(
-                        children: [
-                          if (_selectedImages.isNotEmpty)
-                            SizedBox(
-                              height: 100,
-                              child: ListView.builder(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: _selectedImages.length,
-                                itemBuilder: (context, index) {
-                                  final imgBytes =
-                                      index < _selectedImageBytes.length
-                                          ? _selectedImageBytes[index]
-                                          : null;
-                                  return Stack(
-                                    children: [
-                                      Container(
-                                        margin: const EdgeInsets.only(right: 8),
-                                        width: 100,
-                                        height: 100,
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                          child: imgBytes != null
-                                              ? Image.memory(
-                                                  imgBytes,
-                                                  fit: BoxFit.cover,
-                                                )
-                                              : const ColoredBox(
-                                                  color: Colors.white,
-                                                  child: Icon(
-                                                    Icons
-                                                        .broken_image_outlined,
-                                                  ),
-                                                ),
-                                        ),
-                                      ),
-                                      Positioned(
-                                        top: 0,
-                                        right: 4,
-                                        child: IconButton(
-                                          icon: const Icon(Icons.cancel,
-                                              color: Colors.red),
-                                          onPressed: () => _removeImage(index),
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: ElevatedButton.icon(
-                                  icon: const Icon(Icons.camera_alt),
-                                  label: const Text('الكاميرا'),
-                                  onPressed: _pickImageFromCamera,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: ElevatedButton.icon(
-                                  icon: const Icon(Icons.add_photo_alternate),
-                                  label: const Text('المعرض'),
-                                  onPressed: _pickImageFromGallery,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    _buildDropdown(
-                      label: _tr('الكتالوج', 'Catalog'),
-                      value: _category,
-                      items: _categories.entries
-                          .map((e) => DropdownMenuItem(
-                              value: e.key, child: Text(e.value)))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _category = v;
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    _buildInput(
-                      _nameController,
-                      _tr('عنوان المنتج', 'Title'),
-                      _tr('مثال: سماعات سوني اصلية',
-                          'Example: Original Sony Headphones'),
-                    ),
-                    const SizedBox(height: 12),
-                    _buildDropdown(
-                      label: _tr('المدينة', 'City'),
-                      value: _selectedCity,
-                      items: _cities.entries
-                          .map((e) => DropdownMenuItem(
-                              value: e.key, child: Text(e.value)))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _selectedCity = v;
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    Text(_tr('نعرض المحافظة فقط؛ لا نشارك عنوانك أو إحداثيات المنزل.', 'Only the governorate is published, not your address or home coordinates.')),
-                    const SizedBox(height: 12),
-                    _buildDropdown(
-                      label: _tr('الحالة', 'Condition'),
-                      value: _condition,
-                      items: [
-                        DropdownMenuItem(
-                            value: _isArabic ? 'جديد' : 'new',
-                            child: Text(_tr('جديد', 'New'))),
-                        DropdownMenuItem(
-                            value: _isArabic ? 'مستعمل' : 'used',
-                            child: Text(_tr('مستعمل', 'Used'))),
-                        DropdownMenuItem(
-                          value: _isArabic ? 'يحتاج صيانة' : 'needs_repair',
-                          child: Text(_tr('يحتاج صيانة', 'Needs repair')),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _condition = v;
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    _buildDropdown(
-                      label: _tr('نوع العرض', 'Listing type'),
-                      value: _listingMode,
-                      items: [
-                        DropdownMenuItem(
-                          value: 'sell',
-                          child: Text(_tr('للبيع', 'For sale')),
-                        ),
-                        DropdownMenuItem(
-                          value: 'rent',
-                          child: Text(_tr('للإيجار', 'For rent')),
-                        ),
-                        DropdownMenuItem(
-                          value: 'both',
-                          child:
-                              Text(_tr('للبيع أو للإيجار', 'For sale or rent')),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _listingMode = v;
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    _buildDropdown(
-                      label: _tr('التوصيل', 'Delivery'),
-                      value: _deliveryMode,
-                      items: [
-                        DropdownMenuItem(
-                          value: 'no_delivery',
-                          child: Text(
-                            _tr('لا توجد خدمة توصيل', 'No delivery service'),
-                          ),
-                        ),
-                        DropdownMenuItem(
-                          value: 'delivery_available',
-                          child: Text(
-                            _tr('متوفرة خدمة توصيل',
-                                'Delivery service available'),
-                          ),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _deliveryMode = v;
-                        });
-                      },
-                    ),
-                    if (_deliveryMode == 'delivery_available') ...[
-                      const SizedBox(height: 12),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: _deliveryPriceByAgreement,
-                        onChanged: (v) {
-                          setState(() {
-                            _deliveryPriceByAgreement = v ?? false;
-                          });
-                        },
-                        title: Text(_tr('بعد الاتفاق', 'By agreement')),
-                      ),
-                      if (!_deliveryPriceByAgreement) ...[
-                        const SizedBox(height: 8),
-                        _buildInput(
-                          _deliveryPriceController,
-                          _tr('سعر التوصيل', 'Delivery price'),
-                          '0',
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                              RegExp(r'[0-9.,]'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        _buildDropdown(
-                          label: _tr('عملة التوصيل', 'Delivery currency'),
-                          value: _deliveryPriceCurrency,
-                          items: [
-                            DropdownMenuItem(
-                              value: 'IQD',
-                              child: Text(_tr('دينار', 'Dinar')),
-                            ),
-                            DropdownMenuItem(
-                              value: 'USD',
-                              child: Text(_tr('دولار', 'Dollar')),
-                            ),
-                          ],
-                          onChanged: (v) {
-                            if (v == null) return;
-                            setState(() {
-                              _deliveryPriceCurrency = v;
-                            });
-                          },
-                        ),
-                      ],
-                    ],
-                    const SizedBox(height: 12),
-                    _buildDropdown(
-                      label: _tr('العملة', 'Currency'),
-                      value: _currency,
-                      items: [
-                        DropdownMenuItem(
-                          value: 'USD',
-                          child: Text(_tr('دولار', 'Dollar')),
-                        ),
-                        DropdownMenuItem(
-                          value: 'IQD',
-                          child: Text(_tr('دينار', 'Dinar')),
-                        ),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _currency = v;
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    _buildInput(
-                      _priceController,
-                      _currency == 'IQD'
-                          ? _tr('السعر (IQD)', 'Price (IQD)')
-                          : _tr('السعر (USD)', 'Price (USD)'),
-                      '0.00',
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    _buildInput(
-                      _descriptionController,
-                      _tr('الوصف', 'Description'),
-                      _tr(
-                        'مثال: منتج نظيف، استعمال خفيف، بدون خدوش، مع الكرتون الاصلي',
-                        'Example: Clean item, lightly used, no scratches, comes with original box',
-                      ),
-                      maxLines: 4,
-                    ),
-                    const SizedBox(height: 12),
-                    _buildCategorySpecificFields(),
-                    const SizedBox(height: 20),
-                    CustomButton(
-                      text: _tr('رفع المنتج', 'Share Product'),
-                      isLoading: productService.isLoading,
-                      onPressed: () =>
-                          _uploadProduct(productService, authService),
-                      isFullWidth: true,
-                    ),
-                  ],
+    final auth = context.watch<EnhancedAuthService>();
+    if (!_member(auth))
+      return Scaffold(
+        appBar: AppBar(title: Text(_tr('إنشاء إعلان', 'Create listing'))),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _tr(
+                    'سجل الدخول حتى تنشر إعلاناً.',
+                    'Sign in to publish a listing.',
+                  ),
+                  textAlign: TextAlign.center,
                 ),
-              ),
-            );
-          },
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: () => Navigator.pushNamed(context, '/auth'),
+                  child: Text(_tr('تسجيل الدخول', 'Sign in')),
+                ),
+              ],
+            ),
+          ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildInput(
-    TextEditingController controller,
-    String label,
-    String hint, {
-    int maxLines = 1,
-    TextInputType keyboardType = TextInputType.text,
-    List<TextInputFormatter>? inputFormatters,
-  }) {
-    return TextFormField(
-      controller: controller,
-      maxLines: maxLines,
-      keyboardType: keyboardType,
-      inputFormatters: inputFormatters,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      validator: (value) {
-        if (controller == _nameController ||
-            controller == _descriptionController ||
-            controller == _priceController) {
-          if ((value ?? '').trim().isEmpty) {
-            return _tr('هذا الحقل مطلوب', 'This field is required');
-          }
-        }
-        if (controller == _priceController) {
-          final parsed = double.tryParse((value ?? '').replaceAll(',', '.'));
-          if (parsed == null || parsed <= 0) {
-            return _tr('أدخل سعرا صحيحا', 'Enter valid price');
-          }
-        }
-        return null;
-      },
-    );
-  }
-
-  Widget _buildDropdown({
-    required String label,
-    required String value,
-    required List<DropdownMenuItem<String>> items,
-    required ValueChanged<String?> onChanged,
-  }) {
-    return DropdownButtonFormField<String>(
-      value: value,
-      decoration: InputDecoration(
-        labelText: label,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-      items: items,
-      onChanged: onChanged,
-    );
-  }
-
-  Widget _buildCategorySpecificFields() {
-    if (_category == 'cars') {
-      return Column(
-        children: [
-          _buildInput(
-              _brandController, _tr('ماركة السيارة', 'Car Brand'), 'Toyota'),
-          const SizedBox(height: 12),
-          _buildInput(
-            _kmController,
-            _tr('كم (المسافة)', 'KM'),
-            '120000',
-            keyboardType: TextInputType.number,
-          ),
-          const SizedBox(height: 12),
-          _buildInput(
-              _colorController, _tr('اللون', 'Color'), _tr('أبيض', 'White')),
-          const SizedBox(height: 12),
-          _buildInput(
-            _compatibleCarsController,
-            _tr('مناسب لأي سيارات', 'Fits Which Cars'),
-            _tr('كامري، كورولا...', 'Camry, Corolla...'),
-          ),
-        ],
       );
-    }
-
-    if (_category == 'houses') {
-      return Column(
-        children: [
-          _buildInput(
-            _houseAreaController,
-            _tr('المساحة (متر)', 'Area (sqm)'),
-            '120',
-            keyboardType: TextInputType.number,
-          ),
-          const SizedBox(height: 12),
-          _buildInput(
-            _houseRoomsController,
-            _tr('عدد الغرف', 'Rooms'),
-            '3',
-            keyboardType: TextInputType.number,
-          ),
-          const SizedBox(height: 12),
-          _buildInput(
-            _houseBathroomsController,
-            _tr('عدد الحمامات', 'Bathrooms'),
-            '2',
-            keyboardType: TextInputType.number,
-          ),
-        ],
-      );
-    }
-
-    if (_category == 'clothes') {
-      return Column(
-        children: [
-          _buildInput(_clothesSizeController, _tr('المقاس', 'Size'), 'M'),
-          const SizedBox(height: 12),
-          _buildInput(
-              _colorController, _tr('اللون', 'Color'), _tr('أسود', 'Black')),
-          const SizedBox(height: 12),
-          _buildInput(_clothesMaterialController, _tr('الخامة', 'Material'),
-              _tr('قطن', 'Cotton')),
-        ],
-      );
-    }
-
-    return Column(
-      children: [
-        _buildInput(_brandController, _tr('العلامة', 'Brand'),
-            _tr('اختياري', 'Optional')),
-        const SizedBox(height: 12),
-        _buildInput(_colorController, _tr('اللون', 'Color'),
-            _tr('اختياري', 'Optional')),
-      ],
+    return GuidedListingScaffold(
+      title: _tr('إنشاء إعلان', 'Create listing'),
+      editor: _editor(),
+      reviewBuilder: _review,
+      validate: _validate,
+      onPublish: _publish,
+      hasChanges: _hasChanges,
     );
   }
 }

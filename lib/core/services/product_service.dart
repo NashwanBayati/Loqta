@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+
 import '../models/product.dart';
 import 'discover_ranking_service.dart';
 import 'image_compression_service.dart';
@@ -23,8 +24,12 @@ class ProductService extends ChangeNotifier {
 
   // ============== PUBLIC METHODS ==============
 
+  /// Firestore-generated ID is local until the reviewed draft is published.
+  String newListingDraftId() => _firestore.collection('products').doc().id;
+
   /// Upload product to Firestore with image to Firebase Storage
   Future<bool> uploadProduct({
+    String? draftId,
     required String name,
     required String description,
     required double price,
@@ -58,7 +63,33 @@ class ProductService extends ChangeNotifier {
       }
 
       // Generate product ID
-      final productId = _firestore.collection('products').doc().id;
+      final productId = draftId ?? newListingDraftId();
+      if (!RegExp(r'^[A-Za-z0-9]{20}$').hasMatch(productId))
+        throw Exception('Invalid draft ID');
+      if (images.isEmpty || images.length > 3)
+        throw Exception('Select between one and three photos');
+      final productRef = _firestore.collection('products').doc(productId);
+      // A retry after an ambiguous connection failure must not create another listing.
+      final existing = await productRef.get(
+        const GetOptions(source: Source.server),
+      );
+      if (existing.exists) {
+        final data = existing.data()!;
+        if (data['sellerId'] == sellerId &&
+            data['name'] == name &&
+            data['description'] == description &&
+            data['price'] == price &&
+            data['currency'] == currency &&
+            data['categoryId'] == category &&
+            data['city'] == city &&
+            data['condition'] == condition &&
+            data['images'] is List &&
+            (data['images'] as List).length == images.length)
+          return true;
+        throw Exception(
+          'Review the previously submitted listing before trying again',
+        );
+      }
 
       // --- Upload all images to Firebase Storage and get download URLs ---
       List<String> uploadedImageUrls = [];
@@ -116,9 +147,13 @@ class ProductService extends ChangeNotifier {
         }
       }
 
-      final mergedAttributes =
-          Map<String, dynamic>.from(attributes ?? const {})
-        ..remove('locationLat')..remove('locationLng')..remove('locationSource');
+      if (uploadedImageUrls.isEmpty)
+        throw Exception('No photo was uploaded; the listing was not published');
+
+      final mergedAttributes = Map<String, dynamic>.from(attributes ?? const {})
+        ..remove('locationLat')
+        ..remove('locationLng')
+        ..remove('locationSource');
       if (discoverThumbUrl.isNotEmpty) {
         mergedAttributes['discoverThumbUrl'] = discoverThumbUrl;
       }
@@ -133,8 +168,9 @@ class ProductService extends ChangeNotifier {
         description: description,
         hasCity: (city ?? '').trim().isNotEmpty,
         hasBrandOrName: (brand ?? name).trim().isNotEmpty,
-        filledAttributes:
-            DiscoverRankingService.countFilledAttributes(attributes),
+        filledAttributes: DiscoverRankingService.countFilledAttributes(
+          attributes,
+        ),
       );
       final engagementScore = DiscoverRankingService.engagementScore(
         viewCount: 0,
@@ -194,11 +230,16 @@ class ProductService extends ChangeNotifier {
       );
 
       // Save product to Firestore
-      await _firestore
-          .collection('products')
-          .doc(productId)
-          .set(product.toJson());
-      await fetchProducts();
+      await productRef.set(product.toJson());
+      // The bounded discovery feed refreshes after confirmed navigation return.
+      _products = [product, ..._products.where((row) => row.id != productId)];
+      if (_sellerProducts.every((row) => row.sellerId == sellerId)) {
+        _sellerProducts = [
+          product,
+          ..._sellerProducts.where((row) => row.id != productId),
+        ];
+      }
+      notifyListeners();
 
       return true;
     } catch (e) {
@@ -249,9 +290,9 @@ class ProductService extends ChangeNotifier {
     try {
       final prepared =
           await ImageCompressionService.prepareForDiscoverThumbnail(
-        localPath,
-        tempTag: tempTag,
-      );
+            localPath,
+            tempTag: tempTag,
+          );
       final ref = _storage.ref(storagePath);
       await ref.putData(
         prepared.bytes,
@@ -268,7 +309,8 @@ class ProductService extends ChangeNotifier {
     final lowerMessage = (e.message ?? '').toLowerCase();
     final lowerDetails = e.toString().toLowerCase();
 
-    final isBillingDisabled = lowerMessage.contains('billing account') ||
+    final isBillingDisabled =
+        lowerMessage.contains('billing account') ||
         lowerMessage.contains('state closed') ||
         lowerDetails.contains('billing account') ||
         lowerDetails.contains('httpresult: 402');
@@ -300,7 +342,6 @@ class ProductService extends ChangeNotifier {
       }
 
       final snapshot = await query.get();
-
 
       _products = snapshot.docs.map((doc) {
         final product = Product.fromJson(doc.data() as Map<String, dynamic>);
@@ -355,9 +396,13 @@ class ProductService extends ChangeNotifier {
       // Filter by search query if provided
       if (searchQuery != null && searchQuery.isNotEmpty) {
         _products = _products
-            .where((p) =>
-                p.name.toLowerCase().contains(searchQuery.toLowerCase()) ||
-                p.description.toLowerCase().contains(searchQuery.toLowerCase()))
+            .where(
+              (p) =>
+                  p.name.toLowerCase().contains(searchQuery.toLowerCase()) ||
+                  p.description.toLowerCase().contains(
+                    searchQuery.toLowerCase(),
+                  ),
+            )
             .toList();
       }
 
@@ -382,8 +427,9 @@ class ProductService extends ChangeNotifier {
           .where('sellerId', isEqualTo: sellerId)
           .get();
 
-      _sellerProducts =
-          snapshot.docs.map((doc) => Product.fromJson(doc.data())).toList();
+      _sellerProducts = snapshot.docs
+          .map((doc) => Product.fromJson(doc.data()))
+          .toList();
 
       print('[PRODUCT] Fetched ${_sellerProducts.length} seller products');
       notifyListeners();
@@ -456,11 +502,14 @@ class ProductService extends ChangeNotifier {
       // Simple client-side search (Firestore doesn't support CONTAINS)
       await fetchProducts();
       _products = _products
-          .where((p) =>
-              p.name.toLowerCase().contains(query.toLowerCase()) ||
-              p.description.toLowerCase().contains(query.toLowerCase()) ||
-              p.tags.any(
-                  (tag) => tag.toLowerCase().contains(query.toLowerCase())))
+          .where(
+            (p) =>
+                p.name.toLowerCase().contains(query.toLowerCase()) ||
+                p.description.toLowerCase().contains(query.toLowerCase()) ||
+                p.tags.any(
+                  (tag) => tag.toLowerCase().contains(query.toLowerCase()),
+                ),
+          )
           .toList();
 
       notifyListeners();

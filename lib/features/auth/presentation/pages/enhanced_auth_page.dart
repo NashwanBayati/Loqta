@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import 'forgot_password_page.dart';
+
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
@@ -177,10 +179,12 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
             ? Colors.black
             : AppColors.white,
         unselectedLabelColor: Theme.of(context).textTheme.bodyMedium?.color,
-        labelStyle:
-            AppTextStyles.labelLarge.copyWith(fontWeight: FontWeight.w700),
-        unselectedLabelStyle:
-            AppTextStyles.labelLarge.copyWith(fontWeight: FontWeight.w600),
+        labelStyle: AppTextStyles.labelLarge.copyWith(
+          fontWeight: FontWeight.w700,
+        ),
+        unselectedLabelStyle: AppTextStyles.labelLarge.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
         tabs: const [
           Tab(text: 'تسجيل الدخول'),
           Tab(text: 'إنشاء حساب'),
@@ -250,12 +254,18 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
               alignment: Alignment.centerRight,
               child: TextButton(
                 onPressed: () {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => const ForgotPasswordPage()));
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const ForgotPasswordPage(),
+                    ),
+                  );
                 },
                 child: Text(
                   'هل نسيت كلمة المرور؟',
-                  style: AppTextStyles.labelMedium
-                      .copyWith(color: AppColors.primary),
+                  style: AppTextStyles.labelMedium.copyWith(
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ),
@@ -292,47 +302,18 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
             _buildSocialLoginButtons(authService),
             const SizedBox(height: 12),
 
-            // Continue as Guest
+            // Guests browse the public catalogue without an auth record or mock location.
             CustomButton(
-              text: 'متابعة كزائر',
+              text: Localizations.localeOf(context).languageCode == 'ar'
+                  ? 'متابعة كزائر'
+                  : 'Continue as guest',
               onPressed: authService.isLoading
                   ? null
-                  : () async {
-                      await authService.signInAnonymously();
-                      if (!mounted) return;
-
-                      // Wait for state propagation
-                      await Future.delayed(const Duration(milliseconds: 300));
-
-                      if (!mounted) return;
-
-                      // Guest login should enter app directly.
-                      if (authService.appUser != null &&
-                          authService.errorMessage == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content:
-                                Text('مرحباً بك في LOQTA | أهلاً بك في لُگطة'),
-                          ),
-                        );
-                        // Navigate directly to discover/home for guest users.
-                        if (mounted) {
-                          Navigator.pushNamedAndRemoveUntil(
-                            context,
-                            '/home',
-                            (route) => false,
-                          );
-                        }
-                      } else if (authService.errorMessage != null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                                authService.errorMessage ?? 'خطأ في الدخول'),
-                            backgroundColor: Colors.red,
-                          ),
-                        );
-                      }
-                    },
+                  : () => Navigator.pushNamedAndRemoveUntil(
+                      context,
+                      '/home',
+                      (route) => false,
+                    ),
               type: ButtonType.secondary,
               isFullWidth: true,
             ),
@@ -435,8 +416,9 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
                       ? Icons.visibility
                       : Icons.visibility_off,
                 ),
-                onPressed: () => setState(() =>
-                    _isConfirmPasswordVisible = !_isConfirmPasswordVisible),
+                onPressed: () => setState(
+                  () => _isConfirmPasswordVisible = !_isConfirmPasswordVisible,
+                ),
               ),
               validator: (value) {
                 if (value?.isEmpty ?? true) return 'تأكيد كلمة المرور مطلوب';
@@ -521,11 +503,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
       // Force navigation after login succeeds
       Future.delayed(const Duration(milliseconds: 500), () {
         if (mounted) {
-          Navigator.pushNamedAndRemoveUntil(
-            context,
-            '/home',
-            (route) => false,
-          );
+          Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
         }
       });
     } else if (authService.errorMessage != null) {
@@ -548,11 +526,7 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
       // Force navigation after signup succeeds
       Future.delayed(const Duration(milliseconds: 500), () {
         if (mounted) {
-          Navigator.pushNamedAndRemoveUntil(
-            context,
-            '/home',
-            (route) => false,
-          );
+          Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
         }
       });
     } else if (authService.errorMessage != null) {
@@ -569,16 +543,13 @@ class _EnhancedAuthPageState extends State<EnhancedAuthPage>
     await authService.signInWithGoogle();
 
     if (mounted && authService.isAuthenticated) {
-      Navigator.pushNamedAndRemoveUntil(
-        context,
-        '/home',
-        (route) => false,
-      );
+      Navigator.pushNamedAndRemoveUntil(context, '/home', (route) => false);
     } else if (mounted && authService.errorMessage != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-              authService.errorMessage ?? 'خطأ في تسجيل الدخول عبر Google'),
+            authService.errorMessage ?? 'خطأ في تسجيل الدخول عبر Google',
+          ),
           backgroundColor: Colors.red,
         ),
       );

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import '../theme/app_colors.dart';
+
 import '../theme/app_text_styles.dart';
 
 class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
@@ -29,9 +29,8 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final resolvedForegroundColor = foregroundColor ??
-        (isDarkMode ? AppColors.darkAppBarIcon : AppColors.lightAppBarIcon);
+    final colors = Theme.of(context).colorScheme;
+    final resolvedForegroundColor = foregroundColor ?? colors.onSurface;
 
     return AppBar(
       title: title != null
@@ -45,7 +44,8 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
             )
           : null,
       actions: actions,
-      leading: leading ??
+      leading:
+          leading ??
           (automaticallyImplyLeading && Navigator.canPop(context)
               ? IconButton(
                   icon: SvgPicture.asset(
@@ -58,8 +58,7 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
                 )
               : null),
       centerTitle: centerTitle,
-      backgroundColor: backgroundColor ??
-          (isDarkMode ? AppColors.darkSurface : AppColors.white),
+      backgroundColor: backgroundColor ?? colors.surface,
       foregroundColor: resolvedForegroundColor,
       iconTheme: IconThemeData(color: resolvedForegroundColor),
       actionsIconTheme: IconThemeData(color: resolvedForegroundColor),

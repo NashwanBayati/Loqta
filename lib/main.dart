@@ -15,7 +15,6 @@ import 'core/constants/app_constants.dart';
 import 'core/providers/firebase_provider.dart';
 import 'core/providers/language_provider.dart';
 import 'core/providers/theme_provider.dart';
-import 'core/services/cart_service.dart';
 import 'core/services/enhanced_auth_service.dart';
 import 'core/services/firebase_database_service.dart';
 import 'core/services/product_service.dart';
@@ -23,6 +22,7 @@ import 'core/services/product_cleanup_service.dart';
 import 'core/services/coin_service.dart';
 import 'core/services/chat_presence_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/listing_detail_widgets.dart';
 import 'features/auth/presentation/pages/simple_auth_page.dart';
 import 'features/auth/presentation/pages/enhanced_auth_page.dart';
 import 'features/chat/presentation/pages/chat_detail_page.dart';
@@ -56,8 +56,9 @@ void _showNotification(RemoteMessage message) async {
     showWhen: true,
     largeIcon: DrawableResourceAndroidBitmap('@mipmap/ic_launcher'),
   );
-  const NotificationDetails platformChannelSpecifics =
-      NotificationDetails(android: androidPlatformChannelSpecifics);
+  const NotificationDetails platformChannelSpecifics = NotificationDetails(
+    android: androidPlatformChannelSpecifics,
+  );
   await flutterLocalNotificationsPlugin.show(
     message.messageId.hashCode,
     title,
@@ -86,8 +87,9 @@ Future<void> main() async {
   // Local Notifications initialisieren
   const AndroidInitializationSettings initializationSettingsAndroid =
       AndroidInitializationSettings('@mipmap/ic_launcher');
-  const InitializationSettings initializationSettings =
-      InitializationSettings(android: initializationSettingsAndroid);
+  const InitializationSettings initializationSettings = InitializationSettings(
+    android: initializationSettingsAndroid,
+  );
   if (!kIsWeb) {
     await flutterLocalNotificationsPlugin.initialize(initializationSettings);
     FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
@@ -123,28 +125,28 @@ class _AppBootstrapState extends State<AppBootstrap> {
 
       if (!kIsWeb) {
         await FirebaseMessaging.instance.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
+          alert: true,
+          badge: true,
+          sound: true,
+        );
 
-      await FirebaseMessaging.instance
-          .setForegroundNotificationPresentationOptions(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
+        await FirebaseMessaging.instance
+            .setForegroundNotificationPresentationOptions(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
 
-      await flutterLocalNotificationsPlugin
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
+        await flutterLocalNotificationsPlugin
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestNotificationsPermission();
 
-      // Foreground Notification Handler
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-        if (_shouldSuppressForegroundNotification(message)) {
-          return;
-        }
+        // Foreground Notification Handler
+        FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+          if (_shouldSuppressForegroundNotification(message)) {
+            return;
+          }
           _showNotification(message);
         });
       }
@@ -169,13 +171,14 @@ class _AppBootstrapState extends State<AppBootstrap> {
           providers: [
             ChangeNotifierProvider(create: (context) => ThemeProvider()),
             ChangeNotifierProvider(create: (context) => LanguageProvider()),
-            ChangeNotifierProvider(create: (context) => CartService()),
             ChangeNotifierProvider(create: (context) => EnhancedAuthService()),
             ChangeNotifierProvider(
-                create: (context) => FirebaseDatabaseService()),
+              create: (context) => FirebaseDatabaseService(),
+            ),
             ChangeNotifierProvider(create: (context) => ProductService()),
             ChangeNotifierProvider(
-                create: (context) => ProductCleanupService()),
+              create: (context) => ProductCleanupService(),
+            ),
             ChangeNotifierProvider(create: (context) => CoinService()),
             ChangeNotifierProxyProvider2<EnhancedAuthService,
                 FirebaseDatabaseService, FirebaseProvider>(
@@ -205,10 +208,7 @@ class _StartupFullscreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       body: SizedBox.expand(
-        child: Image.asset(
-          'assets/StartLOQTA.jpeg',
-          fit: BoxFit.cover,
-        ),
+        child: Image.asset('assets/StartLOQTA.jpeg', fit: BoxFit.cover),
       ),
     );
   }
@@ -227,16 +227,8 @@ class AuthWrapper extends StatelessWidget {
           return const _StartupFullscreen();
         }
 
-        // If user is authenticated, go to home
-        if (authService.isAuthenticated) {
-          print(
-              '[AUTH] AuthWrapper: User authenticated');
-          return const HomePage();
-        }
-
-        // If user is not authenticated, go to simple auth
-        print('[AUTH] AuthWrapper: No user - showing EnhancedAuthPage');
-        return EnhancedAuthPage();
+        // Discovery is available without an account. Member-only actions ask for sign-in explicitly.
+        return const HomePage();
       },
     );
   }
@@ -257,7 +249,7 @@ class _LoqtaAppState extends State<LoqtaApp> {
   void initState() {
     super.initState();
     _initDeepLinks();
-    _initPushOpenHandlers();
+    if (!kIsWeb) _initPushOpenHandlers();
   }
 
   Future<void> _initPushOpenHandlers() async {
@@ -342,11 +334,10 @@ class _LoqtaAppState extends State<LoqtaApp> {
   }
 
   void _handleDeepLink(Uri uri) {
-    debugPrint('Deep Link received: $uri');
-
     if (uri.scheme == 'nbamarkt') {
       if (uri.host == 'product' && uri.pathSegments.isNotEmpty) {
         final productId = uri.pathSegments.first;
+        if (!RegExp(r'^[A-Za-z0-9_-]{1,150}$').hasMatch(productId)) return;
         // Navigate to product
         _navigatorKey.currentState?.pushNamed('/product', arguments: productId);
       }
@@ -382,6 +373,24 @@ class _LoqtaAppState extends State<LoqtaApp> {
             '/simple-auth': (context) => EnhancedAuthPage(),
             '/home': (context) => const HomePage(),
             '/product-upload': (context) => const ProductUploadPage(),
+            '/product': (context) {
+              final id = ModalRoute.of(context)?.settings.arguments;
+              if (id is! String ||
+                  !RegExp(r'^[A-Za-z0-9_-]{1,150}$').hasMatch(id)) {
+                return Scaffold(
+                    appBar: AppBar(),
+                    body: Center(
+                        child: Text(
+                            Localizations.localeOf(context).languageCode == 'ar'
+                                ? 'رابط الإعلان غير صالح.'
+                                : 'Invalid listing link.')));
+              }
+              return MarketplaceListingPage(
+                  collection: 'products',
+                  id: id,
+                  ownerManagement: false,
+                  ownerEdit: (_, __) async {});
+            },
             '/admin-dashboard': (context) => const AdminDashboardPage(),
           },
         );

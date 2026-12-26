@@ -1,256 +1,164 @@
 import 'package:flutter/material.dart';
 
-import '../../../../core/theme/app_colors.dart';
-import '../../../../core/theme/app_text_styles.dart';
-import '../../../../core/widgets/custom_app_bar.dart';
-import '../../../../l10n/app_localizations.dart';
-
 class FAQItem {
-  final String question;
-  final String answer;
-
-  FAQItem({
-    required this.question,
-    required this.answer,
-  });
+  const FAQItem({required this.question, required this.answer});
+  final String question, answer;
 }
 
 class FAQPage extends StatefulWidget {
-  final String? title;
-  final String? content;
-
-  const FAQPage({
-    Key? key,
-    this.title,
-    this.content,
-  }) : super(key: key);
-
+  const FAQPage({super.key, this.title, this.content});
+  final String? title, content;
   @override
   State<FAQPage> createState() => _FAQPageState();
 }
 
 class _FAQPageState extends State<FAQPage> {
-  final List<FAQItem> _faqs = [];
-  bool _isLoading = true;
-
+  String _query = '';
+  bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  String tr(String ar, String en) => _ar ? ar : en;
+  List<FAQItem> get items => [
+    FAQItem(
+      question: tr(
+        'كيف أشتري منتجاً أو أطلب خدمة؟',
+        'How do I buy an item or request a service?',
+      ),
+      answer: tr(
+        'افتح الإعلان ثم راسل المعلن داخل التطبيق للاتفاق على السعر والمعاينة والاستلام. لقطة منصة إعلانات وليست متجراً؛ لا توجد سلة شراء أو دفع داخل التطبيق.',
+        'Open the listing and message the seller to agree on price, inspection and collection. Loqta is a listings marketplace, not a store; it has no in-app checkout or payment.',
+      ),
+    ),
+    FAQItem(
+      question: tr(
+        'هل يمكن التصفح بدون تسجيل؟',
+        'Can I browse without an account?',
+      ),
+      answer: tr(
+        'نعم. يمكنك تصفح الإعلانات العامة والبحث والتصفية كزائر. النشر والحفظ والمراسلة تتطلب حساباً مسجلاً.',
+        'Yes. Browse and search public listings as a guest. Posting, saving and messaging require an account.',
+      ),
+    ),
+    FAQItem(
+      question: tr('كيف أنشر إعلاناً؟', 'How do I publish a listing?'),
+      answer: tr(
+        'اضغط انشر، اختر منتجاً أو خدمة، وأكمل تفاصيل الإعلان والمحافظة والسعر والصور. راجع الإعلان ثم أكد النشر.',
+        'Tap Publish, choose a product or service, fill in listing details, governorate, price and photos, then review and confirm publication.',
+      ),
+    ),
+    FAQItem(
+      question: tr('كيف أحفظ إعلاناً؟', 'How do I save a listing?'),
+      answer: tr(
+        'بعد تسجيل الدخول اضغط رمز الحفظ على الإعلان، وستجده في المحفوظات.',
+        'After sign-in, tap Save on the listing and find it in Saved.',
+      ),
+    ),
+    FAQItem(
+      question: tr(
+        'ما المعلومات التي يراها الآخرون؟',
+        'What can other people see?',
+      ),
+      answer: tr(
+        'الإعلان العام يتضمن معلوماته والصور والمحافظة. لا تضف عنوان المنزل أو الهاتف أو المستندات الخاصة إلى الصور والوصف. التواصل داخل التطبيق.',
+        'Listings include their details, photos and governorate. Do not include home addresses, phone numbers or private documents in photos or descriptions. Use in-app messaging.',
+      ),
+    ),
+    FAQItem(
+      question: tr(
+        'كيف أتفق مع المعلن بأمان؟',
+        'How do I deal safely with sellers?',
+      ),
+      answer: tr(
+        'راجع الإعلان وعاين المنتج قبل الدفع. لا تحوّل أموالاً قبل التحقق والاتفاق، ولا تشارك رمز الدخول أو معلوماتك الحساسة. لا تقدم لقطة حالياً ضمان دفع أو استرداد.',
+        'Inspect the item and verify the seller before paying. Do not send money before verification and agreement, or share sign-in codes or sensitive information. Loqta does not currently guarantee payment or refunds.',
+      ),
+    ),
+    FAQItem(
+      question: tr(
+        'هل يوجد دعم مباشر أو إبلاغ؟',
+        'Is live support or reporting available?',
+      ),
+      answer: tr(
+        'لا نعرض أرقام اتصال أو بريد دعم غير موثّق. إذا لم يكن زر الإبلاغ متاحاً في الإصدار الحالي، توقف عن التواصل مع الإعلان المشبوه ولا تحول أموالاً.',
+        'We do not display unverified contact details. If reporting is unavailable in this version, stop communicating with suspicious listings and do not send money.',
+      ),
+    ),
+  ];
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-
-    return Scaffold(
-      appBar: CustomAppBar(
-        title: widget.title ?? l10n.frequentlyAskedQuestions,
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : widget.title != null
-              ? _buildSingleFAQ(l10n)
-              : _buildFAQList(l10n),
-    );
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _loadFAQs();
-  }
-
-  Widget _buildFAQItem(FAQItem faq, AppLocalizations l10n) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: ExpansionTile(
-        title: Text(
-          faq.question,
-          style: AppTextStyles.bodyLarge.copyWith(
-            fontWeight: FontWeight.w600,
+    final results = items
+        .where(
+          (x) => ('${x.question} ${x.answer}').toLowerCase().contains(
+            _query.toLowerCase().trim(),
           ),
-        ),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Text(
-              faq.answer,
-              style: AppTextStyles.bodyMedium.copyWith(
-                color: AppColors.textSecondary,
-                height: 1.6,
-              ),
-            ),
-          ),
-        ],
-        iconColor: AppColors.primary,
-        collapsedIconColor: AppColors.textSecondary,
-      ),
-    );
-  }
-
-  Widget _buildFAQList(AppLocalizations l10n) {
-    return Column(
-      children: [
-        // Search Bar
-        Container(
-          padding: const EdgeInsets.all(16),
-          child: TextField(
-            decoration: InputDecoration(
-              hintText: l10n.searchFAQs,
-              prefixIcon: const Icon(Icons.search),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: BorderSide(color: AppColors.border),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: BorderSide(color: AppColors.border),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: BorderSide(color: AppColors.primary),
-              ),
-            ),
-          ),
-        ),
-
-        // FAQ List
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: _faqs.length,
-            itemBuilder: (context, index) {
-              final faq = _faqs[index];
-              return _buildFAQItem(faq, l10n);
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSingleFAQ(AppLocalizations l10n) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
+        )
+        .toList();
+    final colors = Theme.of(context).colorScheme;
+    final Widget content = widget.content != null
+        ? SingleChildScrollView(
             padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.title!,
-                  style: AppTextStyles.titleLarge.copyWith(
-                    fontWeight: FontWeight.bold,
+            child: Text(widget.content!),
+          )
+        : Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: TextField(
+                  onChanged: (value) => setState(() => _query = value),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: tr('ابحث في المساعدة', 'Search help'),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  widget.content!,
-                  style: AppTextStyles.bodyLarge.copyWith(
-                    height: 1.6,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: () {
-                Navigator.pop(context);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.white,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
               ),
-              child: Text(
-                l10n.backToHelpCenter,
-                style: AppTextStyles.bodyLarge.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+              Expanded(
+                child: results.isEmpty
+                    ? Center(
+                        child: Text(
+                          tr('لا توجد نتائج مطابقة.', 'No matching results.'),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                        itemCount: results.length,
+                        itemBuilder: (context, index) {
+                          final item = results[index];
+                          return Card(
+                            child: ExpansionTile(
+                              title: Text(
+                                item.question,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Text(item.answer),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
               ),
-            ),
+            ],
+          );
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title ?? tr('المساعدة والأمان', 'Help and safety')),
+        backgroundColor: colors.surface,
+        foregroundColor: colors.onSurface,
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: content,
           ),
-        ],
+        ),
       ),
     );
-  }
-
-  void _loadFAQs() {
-    // Mock FAQ data - in real app, this would come from a service
-    setState(() {
-      _isLoading = true;
-    });
-
-    Future.delayed(const Duration(milliseconds: 500), () {
-      setState(() {
-        _faqs.addAll([
-          FAQItem(
-            question: 'How do I place an order?',
-            answer:
-                'To place an order, simply browse our products, add items to your cart, and proceed to checkout. You can pay with cash on delivery when your order arrives.',
-          ),
-          FAQItem(
-            question: 'How can I track my order?',
-            answer:
-                'Once your order is shipped, you will receive a tracking number via email or SMS. You can use this number to track your package on our website or contact our customer service.',
-          ),
-          FAQItem(
-            question: 'What payment methods do you accept?',
-            answer:
-                'We currently accept cash on delivery only. You can pay when your order is delivered to your doorstep.',
-          ),
-          FAQItem(
-            question: 'How long does shipping take?',
-            answer:
-                'Standard shipping takes 3-5 business days. Express shipping is available for an additional fee and takes 1-2 business days.',
-          ),
-          FAQItem(
-            question: 'Can I return or exchange items?',
-            answer:
-                'Yes, you can return items within 30 days of delivery. Items must be in original condition with tags attached. Contact our customer service to initiate a return.',
-          ),
-          FAQItem(
-            question: 'How do I change my delivery address?',
-            answer:
-                'You can update your delivery address in your account settings or contact our customer service before your order is shipped.',
-          ),
-          FAQItem(
-            question: 'What if my order is damaged?',
-            answer:
-                'If your order arrives damaged, please contact us immediately. We will arrange for a replacement or full refund.',
-          ),
-          FAQItem(
-            question: 'Do you offer international shipping?',
-            answer:
-                'Currently, we only ship within the country. International shipping will be available soon.',
-          ),
-          FAQItem(
-            question: 'How can I contact customer service?',
-            answer:
-                'You can reach us via phone at +1 (555) 123-4567 or email at support@ecommerce.com.',
-          ),
-          FAQItem(
-            question: 'What are your business hours?',
-            answer:
-                'Our customer service is available 24/7. You can reach us anytime for assistance.',
-          ),
-        ]);
-        _isLoading = false;
-      });
-    });
   }
 }
