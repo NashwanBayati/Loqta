@@ -17,6 +17,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
 import '../../../../core/widgets/editorial_picks_section.dart';
+import '../../../../core/widgets/publish_wizard.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../widgets/discover_post_card.dart';
 import '../widgets/discover_quick_controls.dart';
@@ -2029,154 +2030,36 @@ class _HomePageState extends State<HomePage>
     }
   }
 
-  void _showUploadDialog(BuildContext context) {
+  Future<void> _showUploadDialog(BuildContext context) async {
     final authService = context.read<EnhancedAuthService>();
-    final isGuest = authService.isGuest;
-
-    if (isGuest) {
+    if (authService.isGuest) {
       _showGuestUploadBlockDialog(context);
       return;
     }
-
-    showModalBottomSheet(
+    final isService = await showModalBottomSheet<bool>(
       context: context,
+      useSafeArea: true,
+      showDragHandle: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _tr('ماذا تريد ان تضيف؟', 'What do you want to add?'),
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 24),
-            // Product Option
-            GestureDetector(
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.pushNamed(context, '/product-upload');
-              },
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.grey.shade300),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 60,
-                      height: 60,
-                      decoration: BoxDecoration(
-                        color: Colors.blue.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.shopping_bag,
-                          color: Colors.blue, size: 32),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _tr('منتج', 'Product'),
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            _tr('سيظهر في قسم اكتشف',
-                                'Will appear in Discover'),
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey.shade600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(Icons.arrow_forward_ios,
-                        size: 16, color: Colors.grey.shade600),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            // Service Option
-            GestureDetector(
-              onTap: () {
-                Navigator.of(context, rootNavigator: true).pop();
-                Future.microtask(() {
-                  if (!mounted) return;
-                  Navigator.of(this.context).push(
-                    MaterialPageRoute(
-                      builder: (context) => const ServicesPage(),
-                    ),
-                  );
-                });
-              },
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.grey.shade300),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 60,
-                      height: 60,
-                      decoration: BoxDecoration(
-                        color: Colors.purple.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.build,
-                          color: Colors.purple, size: 32),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _tr('خدمة', 'Service'),
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            _tr('سيظهر في قسم الخدمات',
-                                'Will appear in Services'),
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey.shade600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(Icons.arrow_forward_ios,
-                        size: 16, color: Colors.grey.shade600),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-          ],
-        ),
+      builder: (sheetContext) => PublishTypePicker(
+        arabic: _isArabic,
+        onSelect: (service) => Navigator.pop(sheetContext, service),
       ),
     );
+    if (!mounted || !context.mounted || isService == null) return;
+    // Keep the existing authentication gate even if the session changed while
+    // the type sheet was open.
+    if (context.read<EnhancedAuthService>().isGuest) {
+      _showGuestUploadBlockDialog(context);
+      return;
+    }
+    if (isService) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ServicesPage()));
+    } else {
+      Navigator.of(context).pushNamed('/product-upload');
+    }
   }
 
   double _productDiscoverScore(Product product) {
