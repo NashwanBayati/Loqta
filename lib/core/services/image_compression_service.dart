@@ -1,233 +1,156 @@
-import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
-import 'package:image_picker/image_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 
-/// An image ready to upload, as raw bytes so the same code works on
-/// web (where dart:io File throws "Unsupported operation: _Namespace"),
-/// Android and iOS.
 class PreparedUploadImage {
-  final Uint8List bytes;
-  final String contentType;
-  final int originalSizeBytes;
-  final int uploadSizeBytes;
-
   const PreparedUploadImage({
     required this.bytes,
     required this.contentType,
     required this.originalSizeBytes,
     required this.uploadSizeBytes,
   });
+  final Uint8List bytes;
+  final String contentType;
+  final int originalSizeBytes, uploadSizeBytes;
 }
 
+/// Listing photos are decoded to pixels, resized and re-encoded before upload.
+/// The original container is never uploaded, even when compression fails or
+/// makes a file larger. This discards EXIF/GPS, textual chunks and thumbnails.
 class ImageCompressionService {
   ImageCompressionService._();
-
   static const int targetUploadBytes = 180 * 1024;
   static const int targetDiscoverThumbBytes = 70 * 1024;
-  static const List<int> _maxDimensions = [1024, 896, 768, 640, 512, 384];
-  static const List<int> _qualities = [55, 45, 35, 25, 18, 12];
-  static const List<int> _thumbDimensions = [480, 384, 320, 256, 192];
-  static const List<int> _thumbQualities = [40, 30, 22, 16, 12];
+  static const int _maxInputBytes = 10 * 1024 * 1024;
+  static const int _maxOutputBytes = 5 * 1024 * 1024;
 
-  /// [localPath] is a native file path on Android/iOS and a blob URL
-  /// on web (that is what image_picker returns there).
   static Future<PreparedUploadImage> prepareForUpload(
     String localPath, {
     String tempTag = 'upload',
-  }) async {
-    return _prepare(
-      localPath,
-      tempTag: tempTag,
-      targetBytes: targetUploadBytes,
-      dimensions: _maxDimensions,
-      qualities: _qualities,
-    );
-  }
-
+  }) async => sanitizeRaster(
+    await XFile(localPath).readAsBytes(),
+    maxSide: 1024,
+    targetBytes: targetUploadBytes,
+  );
   static Future<PreparedUploadImage> prepareForDiscoverThumbnail(
     String localPath, {
     String tempTag = 'thumb',
-  }) async {
-    return _prepare(
-      localPath,
-      tempTag: tempTag,
-      targetBytes: targetDiscoverThumbBytes,
-      dimensions: _thumbDimensions,
-      qualities: _thumbQualities,
-    );
-  }
+  }) async => sanitizeRaster(
+    await XFile(localPath).readAsBytes(),
+    maxSide: 480,
+    targetBytes: targetDiscoverThumbBytes,
+  );
 
-  static Future<PreparedUploadImage> _prepare(
-    String localPath, {
-    required String tempTag,
+  @visibleForTesting
+  static Future<PreparedUploadImage> sanitizeRaster(
+    Uint8List original, {
+    required int maxSide,
     required int targetBytes,
-    required List<int> dimensions,
-    required List<int> qualities,
+    bool allowPlatformJpeg = true,
   }) async {
-    // XFile.readAsBytes works on every platform: it reads the file on
-    // Android/iOS and fetches the blob URL on web. Never touch dart:io
-    // File on web, it throws Unsupported operation: _Namespace.
-    final Uint8List originalBytes = await XFile(localPath).readAsBytes();
-    final int originalSizeBytes = originalBytes.length;
-    if (originalSizeBytes == 0) {
-      throw Exception('Image file is empty: $localPath');
-    }
-
-    if (kIsWeb) {
-      // image_picker already resized the image (maxWidth/maxHeight and
-      // imageQuality at pick time), and flutter_image_compress file APIs
-      // do not exist on web, so upload the picked bytes as they are.
-      debugPrint(
-        '[IMAGE] Web upload ${_kb(originalSizeBytes)} KB (picker-resized)',
-      );
-      return PreparedUploadImage(
-        bytes: originalBytes,
-        contentType: _contentTypeOf(originalBytes),
-        originalSizeBytes: originalSizeBytes,
-        uploadSizeBytes: originalSizeBytes,
-      );
-    }
-
-    final originalFile = File(localPath);
-    File bestFile = originalFile;
-    bool bestIsTemporary = false;
-    int bestSizeBytes = originalSizeBytes;
-    final originalBasePath = localPath.replaceAll(RegExp(r'\.[^.]+$'), '');
-
-    for (final dimension in dimensions) {
-      for (final quality in qualities) {
-        final candidatePath =
-            '${originalBasePath}_${tempTag}_${dimension}_q$quality.jpg';
-
-        try {
-          final compressedFile = await FlutterImageCompress.compressAndGetFile(
-            localPath,
-            candidatePath,
-            quality: quality,
-            format: CompressFormat.jpeg,
-            minWidth: dimension,
-            minHeight: dimension,
-            keepExif: false,
-          );
-
-          if (compressedFile == null) {
-            continue;
-          }
-
-          final candidate = File(compressedFile.path);
-          if (!await candidate.exists()) {
-            continue;
-          }
-
-          final candidateSizeBytes = await candidate.length();
-          if (candidateSizeBytes < bestSizeBytes) {
-            if (bestIsTemporary && bestFile.path != candidate.path) {
-              await _safeDelete(bestFile);
-            }
-            bestFile = candidate;
-            bestIsTemporary = true;
-            bestSizeBytes = candidateSizeBytes;
-          } else {
-            await _safeDelete(candidate);
-          }
-
-          if (bestSizeBytes <= targetBytes) {
-            debugPrint(
-              '[IMAGE] Compressed ${_kb(originalSizeBytes)} KB -> ${_kb(bestSizeBytes)} KB',
-            );
-            return _readPrepared(
-              bestFile,
-              bestIsTemporary,
-              originalBytes,
-              originalSizeBytes,
-              bestSizeBytes,
-            );
-          }
-        } catch (error) {
-          debugPrint('[IMAGE] Compression attempt failed: $error');
-        }
-      }
-    }
-
-    debugPrint(
-      '[IMAGE] Best compression ${_kb(originalSizeBytes)} KB -> ${_kb(bestSizeBytes)} KB',
-    );
-
-    return _readPrepared(
-      bestFile,
-      bestIsTemporary,
-      originalBytes,
-      originalSizeBytes,
-      bestSizeBytes,
-    );
-  }
-
-  static Future<PreparedUploadImage> _readPrepared(
-    File bestFile,
-    bool bestIsTemporary,
-    Uint8List originalBytes,
-    int originalSizeBytes,
-    int bestSizeBytes,
-  ) async {
-    Uint8List bytes = originalBytes;
-    if (bestIsTemporary) {
-      bytes = await bestFile.readAsBytes();
-      await _safeDelete(bestFile);
-    }
-    return PreparedUploadImage(
-      bytes: bytes,
-      contentType: _contentTypeOf(bytes),
-      originalSizeBytes: originalSizeBytes,
-      uploadSizeBytes: bytes.length,
-    );
-  }
-
-  static String _contentTypeOf(Uint8List bytes) {
-    if (bytes.length >= 3 &&
-        bytes[0] == 0xFF &&
-        bytes[1] == 0xD8 &&
-        bytes[2] == 0xFF) {
-      return 'image/jpeg';
-    }
-    if (bytes.length >= 8 &&
-        bytes[0] == 0x89 &&
-        bytes[1] == 0x50 &&
-        bytes[2] == 0x4E &&
-        bytes[3] == 0x47) {
-      return 'image/png';
-    }
-    if (bytes.length >= 12 &&
-        bytes[0] == 0x52 && // R
-        bytes[1] == 0x49 && // I
-        bytes[2] == 0x46 && // F
-        bytes[3] == 0x46 && // F
-        bytes[8] == 0x57 && // W
-        bytes[9] == 0x45 && // E
-        bytes[10] == 0x42 && // B
-        bytes[11] == 0x50) {
-      // P
-      return 'image/webp';
-    }
-    if (bytes.length >= 6 &&
-        bytes[0] == 0x47 && // G
-        bytes[1] == 0x49 && // I
-        bytes[2] == 0x46) {
-      // F
-      return 'image/gif';
-    }
-    return 'image/jpeg';
-  }
-
-  static Future<void> _safeDelete(File file) async {
+    if (original.isEmpty ||
+        original.length > _maxInputBytes ||
+        maxSide < 1 ||
+        maxSide > 1024 ||
+        targetBytes < 1)
+      throw const FormatException('Invalid listing image');
+    final buffer = await ui.ImmutableBuffer.fromUint8List(original);
+    ui.ImageDescriptor? descriptor;
     try {
-      if (await file.exists()) {
-        await file.delete();
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final width = descriptor.width, height = descriptor.height;
+      if (width <= 0 ||
+          height <= 0 ||
+          width > 16000 ||
+          height > 16000 ||
+          width * height > 40000000)
+        throw const FormatException('Listing image pixels exceed limit');
+      Uint8List? best;
+      String mime = 'image/png';
+      final initial = math.min(maxSide, math.max(width, height));
+      final dimensions = <int>{
+        initial,
+        math.max(1, (initial * .85).round()),
+        math.max(1, (initial * .7).round()),
+        math.max(1, (initial * .55).round()),
+        math.max(1, (initial * .4).round()),
+      };
+      for (final dimension in dimensions) {
+        final scale = math.min(1.0, dimension / math.max(width, height));
+        final codec = await descriptor.instantiateCodec(
+          targetWidth: math.max(1, (width * scale).round()),
+          targetHeight: math.max(1, (height * scale).round()),
+        );
+        Uint8List sanitized;
+        try {
+          final frame = await codec.getNextFrame();
+          try {
+            final png = await frame.image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            if (png == null)
+              throw const FormatException('Unable to encode listing image');
+            sanitized = png.buffer.asUint8List(
+              png.offsetInBytes,
+              png.lengthInBytes,
+            );
+          } finally {
+            frame.image.dispose();
+          }
+        } finally {
+          codec.dispose();
+        }
+        var candidate = sanitized;
+        var candidateMime = 'image/png';
+        if (!kIsWeb && allowPlatformJpeg) {
+          try {
+            final jpeg = await FlutterImageCompress.compressWithList(
+              sanitized,
+              minWidth: math.max(1, (width * scale).round()),
+              minHeight: math.max(1, (height * scale).round()),
+              quality: 77,
+              format: CompressFormat.jpeg,
+              keepExif: false,
+            );
+            if (jpeg.length >= 3 &&
+                jpeg[0] == 0xff &&
+                jpeg[1] == 0xd8 &&
+                jpeg[2] == 0xff &&
+                jpeg.length < candidate.length) {
+              candidate = jpeg;
+              candidateMime = 'image/jpeg';
+            }
+          } catch (_) {
+            /* Safe fallback is the metadata-free PNG, never original bytes. */
+          }
+        }
+        if (best == null || candidate.length < best.length) {
+          best = candidate;
+          mime = candidateMime;
+        }
+        if (candidate.length <= targetBytes)
+          return PreparedUploadImage(
+            bytes: candidate,
+            contentType: candidateMime,
+            originalSizeBytes: original.length,
+            uploadSizeBytes: candidate.length,
+          );
       }
-    } catch (_) {}
+      if (best == null || best.isEmpty || best.length > _maxOutputBytes)
+        throw const FormatException('Unable to safely resize listing photo');
+      return PreparedUploadImage(
+        bytes: best,
+        contentType: mime,
+        originalSizeBytes: original.length,
+        uploadSizeBytes: best.length,
+      );
+    } finally {
+      descriptor?.dispose();
+      buffer.dispose();
+    }
   }
-
-  static String _kb(int bytes) => (bytes / 1024).toStringAsFixed(1);
 }

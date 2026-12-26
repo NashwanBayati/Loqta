@@ -66,7 +66,7 @@ class ProductCleanupService extends ChangeNotifier {
       // Query by seller first, then filter by expiry window in memory.
       final snapshot = await _firestore
           .collection('products')
-          .where('sellerId', isEqualTo: trimmedSellerId)
+          .where('sellerId', isEqualTo: trimmedSellerId).where('interactionVersion',isEqualTo:2).limit(50)
           .get();
 
       _expiringProducts = snapshot.docs
@@ -105,7 +105,7 @@ class ProductCleanupService extends ChangeNotifier {
 
       // Find all expired products and filter in memory so old string dates
       // and new Timestamp dates are handled consistently.
-      final snapshot = await _firestore.collection('products').get();
+      final snapshot = await _firestore.collection('products').where('interactionVersion',isEqualTo:2).where('expiresAt',isLessThan:Timestamp.fromDate(now)).limit(50).get();
 
       final expiredProducts = snapshot.docs
           .map((doc) => _ProductCleanupCandidate(

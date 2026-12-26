@@ -43,7 +43,7 @@ class _MyServicesPageState extends State<MyServicesPage> {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance
           .collection('services')
-          .where('ownerId', isEqualTo: userId)
+          .where('ownerId', isEqualTo: userId).where('interactionVersion',isEqualTo:2).limit(50)
           .snapshots(includeMetadataChanges: true),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -129,9 +129,9 @@ class _MyServicesPageState extends State<MyServicesPage> {
                     ),
                   );
                 },
-                onLikeTap: (isLiked) async => true,
+                onLikeTap: (isLiked) async => false,
                 onFavoriteTap: (isFavorite) async {
-                  return true;
+                  return false;
                 },
               ),
             );

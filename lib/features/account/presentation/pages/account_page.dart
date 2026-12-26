@@ -12,15 +12,9 @@ import '../../../../core/widgets/language_switcher.dart';
 import '../../../../core/widgets/theme_switcher.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../help/presentation/pages/help_center_page.dart';
-import '../../../orders/presentation/pages/orders_page.dart';
-import '../../../payment/presentation/pages/payment_methods_page.dart';
-import '../../../test/presentation/pages/firebase_test_page.dart';
-import '../../../chat/presentation/pages/chat_migration_page.dart';
-import '../../../wishlist/presentation/pages/wishlist_page.dart';
 import 'edit_profile_page.dart';
 import 'edit_home_addresses_page.dart';
 import 'my_products_page.dart';
-import 'saved_items_page.dart';
 
 import 'my_services_page.dart';
 import '../../../admin/presentation/pages/admin_dashboard_page.dart';
@@ -43,7 +37,7 @@ class _AccountPageState extends State<AccountPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
   }
 
   @override
@@ -55,6 +49,64 @@ class _AccountPageState extends State<AccountPage>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final auth = context.watch<EnhancedAuthService>();
+    if (auth.user == null || auth.user!.isAnonymous || auth.isGuest) {
+      final ar = Localizations.localeOf(context).languageCode == 'ar';
+      return Scaffold(
+        appBar: CustomAppBar(
+          title: l10n.account,
+          automaticallyImplyLeading: false,
+        ),
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Icon(
+                    Icons.person_outline,
+                    size: 72,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    ar ? 'أهلاً بك في لقطة' : 'Welcome to Loqta',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    ar
+                        ? 'تصفّح الإعلانات بحرية. سجّل الدخول للنشر والحفظ والمراسلة.'
+                        : 'Browse freely. Sign in to publish, save and message.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  FilledButton(
+                    onPressed: () => Navigator.pushNamed(context, '/auth'),
+                    child: Text(ar ? 'تسجيل الدخول' : 'Sign in'),
+                  ),
+                  const SizedBox(height: 20),
+                  const LanguageSwitcher(),
+                  const SizedBox(height: 10),
+                  const ThemeSwitcher(),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const HelpCenterPage()),
+                    ),
+                    child: Text(ar ? 'المساعدة والأمان' : 'Help and safety'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       appBar: CustomAppBar(
@@ -101,8 +153,10 @@ class _AccountPageState extends State<AccountPage>
                 labelColor: Theme.of(context).brightness == Brightness.dark
                     ? Colors.black
                     : Colors.white,
-                unselectedLabelColor:
-                    Theme.of(context).textTheme.bodyMedium?.color,
+                unselectedLabelColor: Theme.of(context)
+                    .textTheme
+                    .bodyMedium
+                    ?.color,
                 labelStyle: AppTextStyles.titleSmall.copyWith(
                   fontWeight: FontWeight.w700,
                   fontSize: 13,
@@ -114,7 +168,6 @@ class _AccountPageState extends State<AccountPage>
                 tabs: [
                   Tab(text: l10n.myProducts),
                   Tab(text: l10n.myServices),
-                  Tab(text: l10n.savedItems),
                 ],
               ),
             ),
@@ -123,11 +176,7 @@ class _AccountPageState extends State<AccountPage>
           Expanded(
             child: TabBarView(
               controller: _tabController,
-              children: [
-                const MyProductsPage(),
-                const MyServicesPage(),
-                const SavedItemsPage(),
-              ],
+              children: [const MyProductsPage(), const MyServicesPage()],
             ),
           ),
         ],
@@ -136,11 +185,7 @@ class _AccountPageState extends State<AccountPage>
   }
 
   Widget _buildDivider() {
-    return const Divider(
-      height: 1,
-      color: AppColors.border,
-      indent: 56,
-    );
+    return const Divider(height: 1, color: AppColors.border, indent: 56);
   }
 
   Widget _buildStatBadge({
@@ -160,11 +205,7 @@ class _AccountPageState extends State<AccountPage>
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            size: 14,
-            color: Theme.of(context).colorScheme.primary,
-          ),
+          Icon(icon, size: 14, color: Theme.of(context).colorScheme.primary),
           const SizedBox(width: 6),
           Text(
             '$value $label',
@@ -186,9 +227,7 @@ class _AccountPageState extends State<AccountPage>
         },
         style: OutlinedButton.styleFrom(
           side: const BorderSide(color: AppColors.error),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           padding: const EdgeInsets.symmetric(vertical: 16),
         ),
         child: Text(
@@ -198,83 +237,6 @@ class _AccountPageState extends State<AccountPage>
             fontWeight: FontWeight.w600,
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildMenuItem({
-    required BuildContext context,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return ListTile(
-      leading: Icon(
-        icon,
-        color: Theme.of(context).colorScheme.primary,
-      ),
-      title: Text(
-        title,
-        style: AppTextStyles.bodyLarge.copyWith(
-          fontWeight: FontWeight.w500,
-          color: Theme.of(context).textTheme.bodyMedium?.color,
-        ),
-      ),
-      subtitle: Text(
-        subtitle,
-        style: AppTextStyles.bodyMedium.copyWith(
-          color: Theme.of(context).textTheme.bodySmall?.color,
-        ),
-      ),
-      trailing: Icon(
-        Icons.arrow_forward_ios,
-        size: 16,
-        color: Theme.of(context).textTheme.bodySmall?.color,
-      ),
-      onTap: onTap,
-    );
-  }
-
-  Widget _buildMenuSection(BuildContext context, AppLocalizations l10n) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Theme.of(context).colorScheme.outline),
-      ),
-      child: Column(
-        children: [
-          _buildMenuItem(
-            context: context,
-            icon: Icons.favorite_outline,
-            title: l10n.savedItems,
-            subtitle: l10n.yourSavedProducts,
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const WishlistPage(),
-                ),
-              );
-            },
-          ),
-          _buildDivider(),
-          _buildMenuItem(
-            context: context,
-            icon: Icons.home_outlined,
-            title: 'عناوين المنزل',
-            subtitle: 'إدارة عناوين المنزل للمشاركة في الدردشة',
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const EditHomeAddressesPage(),
-                ),
-              );
-            },
-          ),
-        ],
       ),
     );
   }
@@ -309,14 +271,17 @@ class _AccountPageState extends State<AccountPage>
                   height: 80,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color:
-                        Theme.of(context).colorScheme.primary.withOpacity(0.1),
+                    color: Theme.of(context).colorScheme.primary
+                        .withOpacity(0.1),
                     border: Border.all(
-                        color: Theme.of(context).colorScheme.primary, width: 2),
+                      color: Theme.of(context).colorScheme.primary,
+                      width: 2,
+                    ),
                   ),
                   child: user?.photoURL != null
                       ? ClipOval(
-                          child: (user!.photoURL!.startsWith('http://') ||
+                          child:
+                              (user!.photoURL!.startsWith('http://') ||
                                   user.photoURL!.startsWith('https://'))
                               ? Image.network(
                                   user.photoURL!,
@@ -328,36 +293,34 @@ class _AccountPageState extends State<AccountPage>
                                     return Icon(
                                       Icons.person,
                                       size: 40,
-                                      color:
-                                          Theme.of(context).colorScheme.primary,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primary,
                                     );
                                   },
                                 )
                               : user.photoURL!.startsWith('assets/')
-                                  ? Image.asset(
-                                      user.photoURL!,
-                                      width: 80,
-                                      height: 80,
-                                      fit: BoxFit.cover,
-                                      alignment: Alignment.topCenter,
-                                      errorBuilder:
-                                          (context, error, stackTrace) {
-                                        return Icon(
-                                          Icons.person,
-                                          size: 40,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        );
-                                      },
-                                    )
-                                  : Icon(
-                                          Icons.person,
-                                          size: 40,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary,
-                                        ),
+                              ? Image.asset(
+                                  user.photoURL!,
+                                  width: 80,
+                                  height: 80,
+                                  fit: BoxFit.cover,
+                                  alignment: Alignment.topCenter,
+                                  errorBuilder: (context, error, stackTrace) {
+                                    return Icon(
+                                      Icons.person,
+                                      size: 40,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primary,
+                                    );
+                                  },
+                                )
+                              : Icon(
+                                  Icons.person,
+                                  size: 40,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
                         )
                       : Icon(
                           Icons.person,
@@ -426,7 +389,8 @@ class _AccountPageState extends State<AccountPage>
                     },
                     style: OutlinedButton.styleFrom(
                       side: BorderSide(
-                          color: Theme.of(context).colorScheme.primary),
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(8),
                       ),
@@ -494,8 +458,9 @@ class _AccountPageState extends State<AccountPage>
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
                     color: Theme.of(context).cardColor,
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(20)),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(20),
+                    ),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -611,37 +576,50 @@ class _AccountPageState extends State<AccountPage>
                         // Coin Wallet
                         Consumer<CoinService>(
                           builder: (context, coinSvc, _) => ListTile(
-                            leading: const Icon(Icons.toll,
-                                color: Color(0xFFF97316)),
+                            leading: const Icon(
+                              Icons.toll,
+                              color: Color(0xFFF97316),
+                            ),
                             title: Text(
                               Localizations.localeOf(context).languageCode ==
                                       'ar'
                                   ? 'محفظة العملات'
                                   : 'Coin Wallet',
-                              style: AppTextStyles.bodyLarge
-                                  .copyWith(fontWeight: FontWeight.w500),
+                              style: AppTextStyles.bodyLarge.copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                             subtitle: Row(
                               children: [
-                                const Icon(Icons.toll,
-                                    size: 13, color: Color(0xFFF97316)),
+                                const Icon(
+                                  Icons.toll,
+                                  size: 13,
+                                  color: Color(0xFFF97316),
+                                ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  '${coinSvc.coins} '
-                                  '${Localizations.localeOf(context).languageCode == 'ar' ? 'عملة' : 'coins'}',
-                                  style: AppTextStyles.bodySmall
-                                      .copyWith(color: const Color(0xFFEA580C)),
+                                  Localizations.localeOf(context)
+                                              .languageCode ==
+                                          'ar'
+                                      ? 'عرض الرصيد (قراءة فقط)'
+                                      : 'View balance (read only)',
+                                  style: AppTextStyles.bodySmall.copyWith(
+                                    color: const Color(0xFFEA580C),
+                                  ),
                                 ),
                               ],
                             ),
-                            trailing:
-                                const Icon(Icons.arrow_forward_ios, size: 16),
+                            trailing: const Icon(
+                              Icons.arrow_forward_ios,
+                              size: 16,
+                            ),
                             onTap: () {
                               Navigator.pop(context);
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                    builder: (_) => const CoinWalletPage()),
+                                  builder: (_) => const CoinWalletPage(),
+                                ),
                               );
                             },
                           ),
@@ -656,15 +634,19 @@ class _AccountPageState extends State<AccountPage>
                             'عناوين المنزل',
                             style: AppTextStyles.bodyLarge.copyWith(
                               fontWeight: FontWeight.w500,
-                              color:
-                                  Theme.of(context).textTheme.bodyMedium?.color,
+                              color: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.color,
                             ),
                           ),
                           subtitle: Text(
                             'إدارة عناوين المنزل',
                             style: AppTextStyles.bodyMedium.copyWith(
-                              color:
-                                  Theme.of(context).textTheme.bodySmall?.color,
+                              color: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.color,
                             ),
                           ),
                           trailing: Icon(
@@ -691,13 +673,15 @@ class _AccountPageState extends State<AccountPage>
                             }
 
                             return StreamBuilder<
-                                DocumentSnapshot<Map<String, dynamic>>>(
+                              DocumentSnapshot<Map<String, dynamic>>
+                            >(
                               stream: FirebaseFirestore.instance
                                   .collection('users')
                                   .doc(userId)
                                   .snapshots(),
                               builder: (context, snapshot) {
-                                final data = snapshot.data?.data() ??
+                                final data =
+                                    snapshot.data?.data() ??
                                     const <String, dynamic>{};
                                 final isAdmin = data['isAdmin'] == true;
                                 if (!isAdmin) {
@@ -744,35 +728,45 @@ class _AccountPageState extends State<AccountPage>
                             final userId = authService.user?.uid;
                             if (userId == null) return const SizedBox.shrink();
                             return StreamBuilder<
-                                DocumentSnapshot<Map<String, dynamic>>>(
+                              DocumentSnapshot<Map<String, dynamic>>
+                            >(
                               stream: FirebaseFirestore.instance
                                   .collection('users')
                                   .doc(userId)
                                   .snapshots(),
                               builder: (context, snapshot) {
-                                final data = snapshot.data?.data() ??
+                                final data =
+                                    snapshot.data?.data() ??
                                     const <String, dynamic>{};
                                 final isAdmin = data['isAdmin'] == true;
                                 if (!isAdmin) return const SizedBox.shrink();
                                 return ListTile(
-                                  leading: const Icon(Icons.campaign_outlined,
-                                      color: Colors.deepOrange),
+                                  leading: const Icon(
+                                    Icons.campaign_outlined,
+                                    color: Colors.deepOrange,
+                                  ),
                                   title: Text(
                                     'Werbung verwalten / إدارة الإعلانات',
-                                    style: AppTextStyles.bodyLarge
-                                        .copyWith(fontWeight: FontWeight.w600),
+                                    style: AppTextStyles.bodyLarge.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                  subtitle: Text('Werbebanner in Discover',
-                                      style: AppTextStyles.bodyMedium),
-                                  trailing: const Icon(Icons.arrow_forward_ios,
-                                      size: 16),
+                                  subtitle: Text(
+                                    'Werbebanner in Discover',
+                                    style: AppTextStyles.bodyMedium,
+                                  ),
+                                  trailing: const Icon(
+                                    Icons.arrow_forward_ios,
+                                    size: 16,
+                                  ),
                                   onTap: () {
                                     Navigator.pop(context);
                                     Navigator.push(
                                       context,
                                       MaterialPageRoute(
-                                          builder: (_) =>
-                                              const AdminAdManagerPage()),
+                                        builder: (_) =>
+                                            const AdminAdManagerPage(),
+                                      ),
                                     );
                                   },
                                 );
@@ -788,13 +782,15 @@ class _AccountPageState extends State<AccountPage>
                             }
 
                             return StreamBuilder<
-                                DocumentSnapshot<Map<String, dynamic>>>(
+                              DocumentSnapshot<Map<String, dynamic>>
+                            >(
                               stream: FirebaseFirestore.instance
                                   .collection('users')
                                   .doc(userId)
                                   .snapshots(),
                               builder: (context, snapshot) {
-                                final data = snapshot.data?.data() ??
+                                final data =
+                                    snapshot.data?.data() ??
                                     const <String, dynamic>{};
                                 final pending =
                                     data['accountDeletionPending'] == true;
@@ -802,14 +798,23 @@ class _AccountPageState extends State<AccountPage>
                                     data['accountDeleteAfter'];
                                 final deleteAfterText =
                                     deleteAfterRaw is Timestamp
-                                        ? deleteAfterRaw
-                                            .toDate()
-                                            .toLocal()
-                                            .toString()
-                                            .split('.')
-                                            .first
-                                        : null;
+                                    ? deleteAfterRaw
+                                          .toDate()
+                                          .toLocal()
+                                          .toString()
+                                          .split('.')
+                                          .first
+                                    : null;
 
+                                if (data['accountDeletionProcessing'] == true) {
+                                  return const ListTile(
+                                    leading: Icon(Icons.hourglass_top),
+                                    title: Text('طلب حذف الحساب قيد التنفيذ'),
+                                    subtitle: Text(
+                                      'لا يمكن إلغاء الطلب بعد بدء التنفيذ.',
+                                    ),
+                                  );
+                                }
                                 if (pending) {
                                   return ListTile(
                                     leading: const Icon(
@@ -826,7 +831,7 @@ class _AccountPageState extends State<AccountPage>
                                     subtitle: Text(
                                       deleteAfterText == null
                                           ? 'تم تسجيل طلب الحذف. يمكنك الإلغاء قبل التنفيذ.'
-                                          : 'الحذف النهائي سيكون في: $deleteAfterText',
+                                          : 'الموعد الذي يصبح بعده الحذف قابلاً للتنفيذ: $deleteAfterText',
                                       style: AppTextStyles.bodyMedium,
                                     ),
                                     trailing: const Icon(
@@ -888,8 +893,9 @@ class _AccountPageState extends State<AccountPage>
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 16),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
                               ),
                               child: Text(
                                 l10n.logout,
@@ -930,8 +936,10 @@ class _AccountPageState extends State<AccountPage>
               Navigator.pop(context);
 
               try {
-                final firebaseProvider =
-                    Provider.of<FirebaseProvider>(context, listen: false);
+                final firebaseProvider = Provider.of<FirebaseProvider>(
+                  context,
+                  listen: false,
+                );
                 await firebaseProvider.signOut();
 
                 if (context.mounted) {
@@ -978,10 +986,7 @@ class _AccountPageState extends State<AccountPage>
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'تأكيد',
-              style: TextStyle(color: Colors.red),
-            ),
+            child: const Text('تأكيد', style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
@@ -992,13 +997,14 @@ class _AccountPageState extends State<AccountPage>
     }
 
     try {
-      final callable =
-          FirebaseFunctions.instance.httpsCallable('requestAccountDeletion');
+      final callable = FirebaseFunctions.instance.httpsCallable(
+        'requestAccountDeletion',
+      );
       final result = await callable.call();
       final deleteAfter =
           (result.data is Map && result.data['deleteAfter'] != null)
-              ? result.data['deleteAfter'].toString()
-              : null;
+          ? result.data['deleteAfter'].toString()
+          : null;
 
       if (!context.mounted) {
         return;
@@ -1028,7 +1034,8 @@ class _AccountPageState extends State<AccountPage>
   }
 
   Future<void> _confirmCancelScheduledAccountDeletion(
-      BuildContext context) async {
+    BuildContext context,
+  ) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1057,8 +1064,9 @@ class _AccountPageState extends State<AccountPage>
     }
 
     try {
-      final callable = FirebaseFunctions.instance
-          .httpsCallable('cancelAccountDeletionRequest');
+      final callable = FirebaseFunctions.instance.httpsCallable(
+        'cancelAccountDeletionRequest',
+      );
       await callable.call();
 
       if (!context.mounted) {

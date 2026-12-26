@@ -130,6 +130,7 @@ class Product {
     DateTime? boostUntil,
   }) {
     return Product(
+      categoryId: categoryId,
       id: id ?? this.id,
       name: name ?? this.name,
       description: description ?? this.description,
@@ -189,18 +190,16 @@ class Product {
       'rating': rating,
       'reviewCount': reviewCount,
       'isInStock': isInStock,
-      'isFavorite': isFavorite,
-      'isLiked': isLiked,
       'tags': tags,
-      'savedBy': savedBy,
-      'likedBy': likedBy,
-      'likeCount': likeCount,
+      'interactionVersion': 2,
+      'saveCount': 0,
+      'likeCount': 0,
       'sellerId': sellerId,
       'sellerName': sellerName,
       'sellerAvatar': sellerAvatar,
       'createdAt': createdAt != null ? Timestamp.fromDate(createdAt!) : null,
       'expiresAt': expiresAt != null ? Timestamp.fromDate(expiresAt!) : null,
-      'viewCount': viewCount,
+      'viewCount': 0,
       'currency': currency,
       'condition': condition,
       'locationSource': locationSource,
@@ -216,6 +215,11 @@ class Product {
       'isBoosted': isBoosted,
       'boostUntil': boostUntil != null ? Timestamp.fromDate(boostUntil!) : null,
     };
+  }
+
+  Map<String,dynamic> toEditableJson() {
+    final data = toJson();
+    return {for (final key in const ['name','description','price','imageUrl','images','category','brand','city','sizes','colors','isInStock','tags','currency','condition','attributes','locationSource','locationLat','locationLng']) key: data[key]};
   }
 
   factory Product.fromJson(Map<String, dynamic> json) {
