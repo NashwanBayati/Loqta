@@ -18,6 +18,8 @@ import 'core/providers/theme_provider.dart';
 import 'core/services/enhanced_auth_service.dart';
 import 'core/services/firebase_database_service.dart';
 import 'core/services/product_service.dart';
+import 'core/services/listing_links.dart';
+import 'core/services/listing_link_router.dart';
 import 'core/services/product_cleanup_service.dart';
 import 'core/services/coin_service.dart';
 import 'core/services/chat_presence_service.dart';
@@ -238,11 +240,20 @@ class LoqtaApp extends StatefulWidget {
 class _LoqtaAppState extends State<LoqtaApp> {
   final appLinks = AppLinks();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  late final ListingLinkRouter _listingRouter = ListingLinkRouter(_navigatorKey);
 
   @override
   void initState() {
     super.initState();
-    _initDeepLinks();
+    if (!kIsWeb) {
+      _listingRouter.start(
+        // During Firebase/permission initialization the user may have tapped
+        // a second link; use the last native intent if one is available.
+        initial: () async =>
+            await appLinks.getLatestAppLink() ?? await appLinks.getInitialAppLink(),
+        events: appLinks.uriLinkStream,
+      );
+    }
     if (!kIsWeb) _initPushOpenHandlers();
   }
 
@@ -315,27 +326,25 @@ class _LoqtaAppState extends State<LoqtaApp> {
     );
   }
 
-  void _initDeepLinks() {
-    // Listen for deep links
-    appLinks.uriLinkStream.listen(
-      (uri) {
-        _handleDeepLink(uri);
-      },
-      onError: (err) {
-        debugPrint('Deep Link Error: $err');
-      },
-    );
+  @override
+  void dispose() {
+    _listingRouter.dispose();
+    super.dispose();
   }
 
-  void _handleDeepLink(Uri uri) {
-    if (uri.scheme == 'nbamarkt') {
-      if (uri.host == 'product' && uri.pathSegments.isNotEmpty) {
-        final productId = uri.pathSegments.first;
-        if (!RegExp(r'^[A-Za-z0-9_-]{1,150}$').hasMatch(productId)) return;
-        // Navigate to product
-        _navigatorKey.currentState?.pushNamed('/product', arguments: productId);
-      }
+  Widget _listingRoute(BuildContext context, String collection) {
+    final id = ModalRoute.of(context)?.settings.arguments;
+    final link = id is String ? ListingLink.fromCollection(collection, id) : null;
+    if (link == null) {
+      return const UnavailableListingPage(invalidLink: true);
     }
+    return MarketplaceListingPage(
+      collection: link.collection,
+      id: link.id,
+      ownerManagement: false,
+      ownerEdit: (_, __) async {},
+      publicOnly: true,
+    );
   }
 
   @override
@@ -344,6 +353,7 @@ class _LoqtaAppState extends State<LoqtaApp> {
       builder: (context, themeProvider, languageProvider, child) {
         return MaterialApp(
           navigatorKey: _navigatorKey,
+          navigatorObservers: [_listingRouter],
           title: AppConstants.appName,
           theme: AppTheme.lightTheme(),
           darkTheme: AppTheme.darkTheme(),
@@ -367,24 +377,8 @@ class _LoqtaAppState extends State<LoqtaApp> {
             '/simple-auth': (context) => EnhancedAuthPage(),
             '/home': (context) => const HomePage(),
             '/product-upload': (context) => const ProductUploadPage(),
-            '/product': (context) {
-              final id = ModalRoute.of(context)?.settings.arguments;
-              if (id is! String ||
-                  !RegExp(r'^[A-Za-z0-9_-]{1,150}$').hasMatch(id)) {
-                return Scaffold(
-                    appBar: AppBar(),
-                    body: Center(
-                        child: Text(
-                            Localizations.localeOf(context).languageCode == 'ar'
-                                ? 'رابط الإعلان غير صالح.'
-                                : 'Invalid listing link.')));
-              }
-              return MarketplaceListingPage(
-                  collection: 'products',
-                  id: id,
-                  ownerManagement: false,
-                  ownerEdit: (_, __) async {});
-            },
+            '/product': (context) => _listingRoute(context, 'products'),
+            '/service': (context) => _listingRoute(context, 'services'),
             '/admin-dashboard': (context) => const AdminDashboardPage(),
           },
         );
