@@ -81,11 +81,14 @@ void main() {
         sourceStatus:(_)=>source.stream,
         itemBuilder:(context,item)=>Text((item as Product).name),
       ))));
-      picks.add([pick('p')]);await tester.pump();
+      picks.add([pick('p')]);
+      await tester.pumpAndSettle();
       expect(find.text('Product p'),findsNothing);
-      source.add(const EditorialSourceStatus(available:true));await tester.pump();
+      source.add(const EditorialSourceStatus(available:true));
+      await tester.pumpAndSettle();
       expect(find.text('Product p'),findsOneWidget);
-      source.add(const EditorialSourceStatus(available:false));await tester.pump();
+      source.add(const EditorialSourceStatus(available:false));
+      await tester.pumpAndSettle();
       expect(find.text('Product p'),findsNothing);
       await tester.pumpWidget(const SizedBox());
       unawaited(picks.close());
