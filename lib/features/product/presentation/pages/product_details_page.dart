@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'dart:io';
 import 'package:provider/provider.dart';
 
 import 'package:url_launcher/url_launcher.dart';
@@ -23,6 +22,7 @@ import '../../../../core/widgets/custom_button.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../account/presentation/pages/seller_profile_page.dart';
 import 'reviews_page.dart';
+import '../widgets/product_detail_gallery.dart';
 
 class ProductDetailsPage extends StatefulWidget {
   final Product product;
@@ -37,7 +37,6 @@ class ProductDetailsPage extends StatefulWidget {
 }
 
 class _ProductDetailsPageState extends State<ProductDetailsPage> {
-  int _currentImageIndex = 0;
 
   Future<void> _deleteProduct(BuildContext context) async {
     // Confirm delete with reason
@@ -141,9 +140,9 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final currentUserId = context.watch<EnhancedAuthService>().user?.uid;
-    final appUser = context.watch<EnhancedAuthService>().appUser;
+    final auth = context.watch<EnhancedAuthService>();
+    final currentUserId = auth.user?.uid;
+    final appUser = auth.appUser;
     final viewerLat = appUser?.homeAddress1Lat ?? appUser?.homeAddress2Lat;
     final viewerLng = appUser?.homeAddress1Lng ?? appUser?.homeAddress2Lng;
     final distanceKm = _distanceKm(
@@ -164,15 +163,23 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     final deliveryPriceCurrency =
         (widget.product.attributes['deliveryPriceCurrency'] ?? '').toString();
 
+    final theme = Theme.of(context);
+    final imageSources = productDetailImageSources(
+        widget.product.images, widget.product.imageUrl);
+    final dark = theme.brightness == Brightness.dark;
+    final priceColor = dark ? const Color(0xFFFFAB66) : const Color(0xFFB84909);
+
     return Scaffold(
       appBar: CustomAppBar(
-        title: widget.product.name,
+        title: _tr('تفاصيل الإعلان', 'Listing details'),
         actions: [
           if (_canEditEditorial())
             EditorialAdminAction(kind: EditorialListingKind.product,
               listingId: widget.product.id, title: widget.product.name,
               stillAuthorized: _canEditEditorial),
           IconButton(
+            tooltip: _tr('إعجاب', 'Like'),
+            isSelected: _isLiked,
             icon: Icon(
               _isLiked ? Icons.thumb_up : Icons.thumb_up_outlined,
               color: _isLiked ? Colors.blue : null,
@@ -180,6 +187,8 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
             onPressed: _isLiking ? null : _toggleLike,
           ),
           IconButton(
+            tooltip: _tr('المفضلة', 'Favorite'),
+            isSelected: _isFavorite,
             icon: Icon(
               _isFavorite ? Icons.favorite : Icons.favorite_border,
               color: _isFavorite ? AppColors.error : null,
@@ -189,122 +198,101 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
           const SizedBox(width: 8),
         ],
       ),
-      body: Column(
-        children: [
-          if (widget.product.images.isNotEmpty ||
-              widget.product.imageUrl.isNotEmpty)
-            _buildImageSection(),
-          Expanded(
+      bottomNavigationBar: ProductDetailActions(
+        arabic: _isArabic,
+        isOwner: isOwner,
+        onPrimary: isOwner ? _showEditProductDialog : () => _startChatWithSeller(context),
+        onShare: () => _showShareOptions(context),
+      ),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
+              key: const ValueKey('product-detail-scroll'),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          widget.product.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTextStyles.headlineSmall.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
+                  ProductDetailGallery(
+                    sources: imageSources,
+                    arabic: _isArabic,
+                    onOpen: (index) => _openImageViewer(imageSources, index),
+                  ),
+                  const SizedBox(height: 12),
+                  _sectionCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(widget.product.name,
+                            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text('${_fmtNum(widget.product.price)} ${_currencyLabel(widget.product.currency)}',
+                            style: theme.textTheme.headlineSmall?.copyWith(
+                                color: priceColor, fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 7, runSpacing: 7,
+                          children: [
+                            if (widget.product.condition.isNotEmpty)
+                              _buildMetaChip(context, Icons.check_circle_outline,
+                                  _conditionLabel(widget.product.condition)),
+                            if (listingMode.isNotEmpty)
+                              _buildMetaChip(context, Icons.sell_outlined, _listingModeLabel(listingMode)),
+                            _buildMetaChip(context, Icons.inventory_2_outlined,
+                                widget.product.isInStock ? _tr('متوفر', 'In stock') : _tr('غير متوفر', 'Out of stock')),
+                          ],
                         ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? const Color(0xFFD4AF37)
-                              : AppColors.primary,
-                          borderRadius: BorderRadius.circular(10),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 13, runSpacing: 6,
+                          children: [
+                            if (_cityLabel.isNotEmpty)
+                              _metaItem(Icons.location_on_outlined, _cityLabel),
+                            if (distanceKm != null && distanceKm <= 2000)
+                              _metaItem(Icons.near_me_outlined,
+                                  '${distanceKm < 10 ? distanceKm.toStringAsFixed(1) : _fmtNum(distanceKm)} ${_tr('كم', 'km')}'),
+                            _metaItem(Icons.visibility_outlined,
+                                '${widget.product.viewCount} ${_tr('مشاهدة', 'views')}'),
+                            _metaItem(Icons.thumb_up_outlined,
+                                '$_likeCount ${_tr('إعجاب', 'likes')}'),
+                          ],
                         ),
-                        child: Text(
-                          _fmtNum(widget.product.price) +
-                              ' ' +
-                              widget.product.currency,
-                          style: AppTextStyles.bodySmall.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: [
-                      _buildMetaChip(context, Icons.remove_red_eye,
-                          '${widget.product.viewCount} ${_tr('مشاهدة', 'views')}'),
-                      _buildMetaChip(context, Icons.thumb_up,
-                          '$_likeCount ${_tr('إعجاب', 'likes')}'),
-                      _buildMetaChip(
-                          context, Icons.location_on, _cityLabel),
-                      if (distanceKm != null && distanceKm <= 2000)
-                        _buildMetaChip(context, Icons.near_me,
-                            '${distanceKm < 10 ? distanceKm.toStringAsFixed(1) : _fmtNum(distanceKm)} ${_tr('كم', 'km')}'),
-                      if (widget.product.category.isNotEmpty)
-                        _buildMetaChip(
-                            context, Icons.category, widget.product.category),
-                      if (widget.product.brand.isNotEmpty)
-                        _buildMetaChip(
-                            context, Icons.label, widget.product.brand),
-                      if (widget.product.condition.isNotEmpty)
-                        _buildMetaChip(context, Icons.check_circle,
-                            widget.product.condition),
-                      if (widget.product.isInStock)
-                        _buildMetaChip(context, Icons.inventory_2,
-                            _tr('متوفر', 'In stock')),
-                      if (!widget.product.isInStock)
-                        _buildMetaChip(context, Icons.inventory_2,
-                            _tr('غير متوفر', 'Out of stock')),
-                    ],
+                  _ProductSellerCard(
+                    sellerId: widget.product.sellerId,
+                    sellerName: widget.product.sellerName,
+                    sellerAvatar: widget.product.sellerAvatar,
+                    viewerId: auth.isGuest ? null : currentUserId,
+                    arabic: _isArabic,
+                    onOpen: _openSellerProfile,
                   ),
                   const SizedBox(height: 14),
-                  Text(_tr('الوصف', 'Description'),
-                      style: AppTextStyles.titleMedium
-                          .copyWith(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 8),
-                  Text(widget.product.description,
-                      style: AppTextStyles.bodyLarge),
-                  const SizedBox(height: 20),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Theme.of(context).dividerColor),
-                    ),
+                  _sectionCard(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_tr('الوصف', 'Description'),
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 6),
+                      Text(widget.product.description.isNotEmpty ? widget.product.description
+                          : _tr('لا يوجد وصف إضافي', 'No additional description'),
+                          style: theme.textTheme.bodyMedium?.copyWith(height: 1.65)),
+                    ],
+                  )),
+                  const SizedBox(height: 10),
+                  _sectionCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(_tr('معلومات المنتج', 'Product Information'),
-                            style: AppTextStyles.titleSmall
-                                .copyWith(fontWeight: FontWeight.w700)),
+                            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
                         const SizedBox(height: 10),
-                        _buildInfoRow(
-                            context,
-                            Icons.person,
-                            _tr('البائع', 'Seller'),
-                            widget.product.sellerName ??
-                                _tr('غير معروف', 'Unknown'), onTap: () {
-                          if ((widget.product.sellerId ?? '').isEmpty) return;
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => SellerProfilePage(
-                                sellerId: widget.product.sellerId!,
-                                sellerName: widget.product.sellerName ?? '',
-                                sellerAvatar: widget.product.sellerAvatar,
-                              ),
-                            ),
-                          );
-                        }),
                         _buildInfoRow(context, Icons.location_on,
                             _tr('المدينة', 'City'), _cityLabel),
                         if (widget.product.category.isNotEmpty)
@@ -312,7 +300,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                               context,
                               Icons.category,
                               _tr('الفئة', 'Category'),
-                              widget.product.category),
+                              _categoryLabel(widget.product.category)),
                         if (widget.product.brand.isNotEmpty)
                           _buildInfoRow(context, Icons.label,
                               _tr('العلامة', 'Brand'), widget.product.brand),
@@ -321,7 +309,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                               context,
                               Icons.check_circle,
                               _tr('الحالة', 'Condition'),
-                              widget.product.condition),
+                              _conditionLabel(widget.product.condition)),
                         if (listingMode.isNotEmpty)
                           _buildInfoRow(
                             context,
@@ -359,6 +347,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                               Icons.color_lens,
                               _tr('الألوان', 'Colors'),
                               widget.product.colors.join(', ')),
+                        ..._categoryAttributeRows(),
                         _buildInfoRow(
                             context,
                             Icons.date_range,
@@ -375,54 +364,6 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                                 : '-'),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: isOwner
-                              ? _showEditProductDialog
-                              : () => _startChatWithSeller(context),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                          ),
-                          child: Text(
-                            isOwner
-                                ? _tr('تعديل', 'Edit')
-                                : _tr('الرسائل', 'Messages'),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: () => _showShareOptions(context),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor:
-                                Theme.of(context).colorScheme.primary,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                          ),
-                          child: Text(_tr('مشاركة', 'Share'),
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600)),
-                        ),
-                      ),
-                    ],
                   ),
                   if (isOwner) ...[
                     const SizedBox(height: 12),
@@ -453,60 +394,129 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
               ),
             ),
           ),
-        ],
+        ),
       ),
+    );
+  }
+
+  Widget _sectionCard({required Widget child}) {
+    final theme = Theme.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.cardColor,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: child,
     );
   }
 
   Widget _buildMetaChip(BuildContext context, IconData icon, String label) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Chip(
-      avatar: Icon(
-        icon,
-        size: 16,
-        color: isDark ? AppColors.primary : AppColors.primary,
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final foreground = dark ? theme.colorScheme.onSurface : const Color(0xFF0C6476);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: dark ? theme.colorScheme.surfaceContainerHighest : const Color(0xFFE8F4F6),
+        borderRadius: BorderRadius.circular(8),
       ),
-      label: Text(
-        label,
-        style: AppTextStyles.labelSmall.copyWith(
-          color: isDark ? Colors.white : AppColors.textPrimary,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      backgroundColor: isDark ? const Color(0xFF2C2C2C) : Colors.grey[100],
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 15, color: foreground),
+        const SizedBox(width: 4),
+        Flexible(child: Text(label, style: theme.textTheme.labelSmall?.copyWith(
+            color: foreground, fontWeight: FontWeight.w700))),
+      ]),
     );
   }
 
-  Widget _buildInfoRow(
-      BuildContext context, IconData icon, String label, String value,
-      {VoidCallback? onTap}) {
+  Widget _metaItem(IconData icon, String label) {
+    final theme = Theme.of(context);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, color: theme.colorScheme.onSurfaceVariant, size: 16),
+      const SizedBox(width: 4),
+      Flexible(child: Text(label, style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant))),
+    ]);
+  }
+
+  Widget _buildInfoRow(BuildContext context, IconData icon, String label, String value) {
+    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: AppColors.primary),
-          const SizedBox(width: 8),
-          Text('$label: ',
-              style: AppTextStyles.bodyMedium
-                  .copyWith(fontWeight: FontWeight.w600)),
-          Expanded(
-            child: GestureDetector(
-              onTap: onTap,
-              child: Text(value,
-                  style: AppTextStyles.bodyMedium.copyWith(
-                    color: onTap != null
-                        ? Theme.of(context).colorScheme.primary
-                        : null,
-                    decoration: onTap != null ? TextDecoration.underline : null,
-                  )),
-            ),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, size: 18, color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: 8),
+        Expanded(flex: 4, child: Text(label, style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant))),
+        const SizedBox(width: 8),
+        Expanded(flex: 6, child: Text(value, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600))),
+      ]),
     );
+  }
+
+  String _currencyLabel(String currency) {
+    switch (currency.toUpperCase()) {
+      case 'IQD': return _tr('د.ع', 'IQD');
+      case 'USD': return _tr('دولار', 'USD');
+      default: return currency;
+    }
+  }
+
+  String _conditionLabel(String condition) {
+    switch (condition.toLowerCase()) {
+      case 'new':
+      case 'جديد': return _tr('جديد', 'New');
+      case 'used':
+      case 'مستعمل': return _tr('مستعمل', 'Used');
+      case 'needs_repair':
+      case 'يحتاج صيانة': return _tr('يحتاج صيانة', 'Needs repair');
+      default: return condition;
+    }
+  }
+
+  String _categoryLabel(String category) {
+    switch (category.toLowerCase()) {
+      case 'cars': return _tr('سيارات', 'Cars');
+      case 'houses': return _tr('عقارات', 'Real Estate');
+      case 'clothes': return _tr('ملابس', 'Clothes');
+      case 'electronics': return _tr('إلكترونيات', 'Electronics');
+      case 'home': return _tr('منزل ومطبخ', 'Home & Kitchen');
+      case 'other': return _tr('أخرى', 'Other');
+      default: return category;
+    }
+  }
+
+  /// Display only fields already collected by ProductUploadPage, not arbitrary
+  /// internal attributes or discovery/admin metadata.
+  List<Widget> _categoryAttributeRows() {
+    final rows = <Widget>[];
+    void add(String key, IconData icon, String label) {
+      final value = widget.product.attributes[key];
+      if ((value is String || value is num) && value.toString().trim().isNotEmpty) {
+        rows.add(_buildInfoRow(context, icon, label, value.toString().trim()));
+      }
+    }
+    add('km', Icons.speed_outlined, _tr('المسافة المقطوعة (كم)', 'Mileage (km)'));
+    add('compatibleCars', Icons.directions_car_outlined, _tr('السيارات المتوافقة', 'Compatible cars'));
+    add('area', Icons.square_foot, _tr('المساحة (م²)', 'Area (m²)'));
+    add('rooms', Icons.meeting_room_outlined, _tr('الغرف', 'Rooms'));
+    add('bathrooms', Icons.bathtub_outlined, _tr('الحمامات', 'Bathrooms'));
+    if (widget.product.sizes.isEmpty) add('size', Icons.straighten, _tr('المقاس', 'Size'));
+    add('material', Icons.checkroom_outlined, _tr('الخامة', 'Material'));
+    return rows;
+  }
+
+  void _openSellerProfile() {
+    final sellerId = widget.product.sellerId;
+    if (sellerId == null || sellerId.trim().isEmpty) return;
+    Navigator.push(context, MaterialPageRoute(builder: (_) => SellerProfilePage(
+      sellerId: sellerId,
+      sellerName: widget.product.sellerName,
+      sellerAvatar: widget.product.sellerAvatar,
+    )));
   }
 
   Future<void> _boostProduct() async {
@@ -931,106 +941,6 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     final l = d.toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     return '${two(l.day)}/${two(l.month)}/${l.year}';
-  }
-
-  Widget _buildImageSection() {
-    final imageSources = widget.product.images.isNotEmpty
-        ? widget.product.images
-        : (widget.product.imageUrl.isNotEmpty
-            ? [widget.product.imageUrl]
-            : <String>[]);
-
-    if (imageSources.isEmpty) {
-      return SizedBox(
-        height: 300,
-        child: Container(
-          color: Colors.grey.shade300,
-          child: const Center(
-            child: Icon(Icons.image_not_supported_outlined, size: 48),
-          ),
-        ),
-      );
-    }
-
-    return SizedBox(
-      height: 300,
-      child: Stack(
-        children: [
-          PageView.builder(
-            onPageChanged: (index) {
-              setState(() {
-                _currentImageIndex = index;
-              });
-            },
-            itemCount: imageSources.length,
-            itemBuilder: (context, index) {
-              return GestureDetector(
-                onTap: () => _openImageViewer(imageSources, index),
-                child: _buildDetailImage(source: imageSources[index]),
-              );
-            },
-          ),
-          if (imageSources.length > 1)
-            Positioned(
-              right: 12,
-              bottom: 12,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Text(
-                  '${_currentImageIndex + 1}/${imageSources.length}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDetailImage({required String source}) {
-    final isNetwork =
-        source.startsWith('http://') || source.startsWith('https://');
-
-    if (isNetwork) {
-      return Image.network(
-        source,
-        fit: BoxFit.cover,
-        width: double.infinity,
-        cacheWidth: 1440,
-        cacheHeight: 1440,
-        filterQuality: FilterQuality.medium,
-        errorBuilder: (context, error, stackTrace) {
-          return Container(
-            color: Colors.grey.shade300,
-            child: const Center(
-              child: Icon(Icons.broken_image_outlined, size: 48),
-            ),
-          );
-        },
-      );
-    }
-
-    return Image.file(
-      File(source),
-      fit: BoxFit.cover,
-      width: double.infinity,
-      errorBuilder: (context, error, stackTrace) {
-        return Container(
-          color: Colors.grey.shade300,
-          child: const Center(
-            child: Icon(Icons.broken_image_outlined, size: 48),
-          ),
-        );
-      },
-    );
   }
 
   Future<void> _openImageViewer(List<String> imageSources, int initialIndex) {
@@ -1507,44 +1417,109 @@ class _FullscreenImageGalleryState extends State<_FullscreenImageGallery> {
           });
         },
         itemBuilder: (context, index) {
-          final source = widget.imageSources[index];
-          final isNetwork =
-              source.startsWith('http://') || source.startsWith('https://');
-
           return InteractiveViewer(
             minScale: 0.8,
             maxScale: 4,
-            child: Center(
-              child: isNetwork
-                  ? Image.network(
-                      source,
-                      fit: BoxFit.contain,
-                      cacheWidth: 2048,
-                      cacheHeight: 2048,
-                      filterQuality: FilterQuality.medium,
-                      errorBuilder: (context, error, stackTrace) {
-                        return const Icon(
-                          Icons.broken_image_outlined,
-                          color: Colors.white,
-                          size: 56,
-                        );
-                      },
-                    )
-                  : Image.file(
-                      File(source),
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) {
-                        return const Icon(
-                          Icons.broken_image_outlined,
-                          color: Colors.white,
-                          size: 56,
-                        );
-                      },
-                    ),
+            child: Theme(
+              data: ThemeData.dark(),
+              child: Builder(builder: (context) => buildProductDetailPhoto(
+                context, widget.imageSources[index], BoxFit.contain, 2048)),
             ),
           );
         },
       ),
+    );
+  }
+}
+
+
+/// The existing seller profile remains the single place for following and
+/// rating a seller. Only signed-in viewers may resolve its existing public
+/// profile summary; guests retain the listing's name and avatar without a read.
+class _ProductSellerCard extends StatefulWidget {
+  const _ProductSellerCard({required this.sellerId, required this.sellerName,
+    required this.sellerAvatar, required this.viewerId, required this.arabic,
+    required this.onOpen});
+  final String? sellerId, sellerName, sellerAvatar, viewerId;
+  final bool arabic;
+  final VoidCallback onOpen;
+  @override
+  State<_ProductSellerCard> createState() => _ProductSellerCardState();
+}
+
+class _ProductSellerCardState extends State<_ProductSellerCard> {
+  Stream<DocumentSnapshot<Map<String, dynamic>>>? _summary;
+  bool get _hasSeller => widget.sellerId?.trim().isNotEmpty == true;
+  String _tr(String ar, String en) => widget.arabic ? ar : en;
+
+  void _resolveSummary() {
+    _summary = _hasSeller && widget.viewerId != null && widget.viewerId != 'guest_user'
+        ? FirebaseFirestore.instance.collection('users').doc(widget.sellerId!).snapshots()
+        : null;
+  }
+  @override
+  void initState() { super.initState(); _resolveSummary(); }
+  @override
+  void didUpdateWidget(covariant _ProductSellerCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sellerId != widget.sellerId || oldWidget.viewerId != widget.viewerId) _resolveSummary();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      key: ValueKey('${widget.viewerId}:${widget.sellerId}'),
+      stream: _summary,
+      builder: (context, snapshot) {
+        final data = snapshot.data?.data() ?? const <String, dynamic>{};
+        final rawName = data['name'] is String ? (data['name'] as String).trim() : '';
+        final fallbackName = widget.sellerName?.trim() ?? '';
+        final name = rawName.isNotEmpty ? rawName : fallbackName.isNotEmpty
+            ? fallbackName : _tr('غير معروف', 'Unknown');
+        final rating = data['sellerRatingAvg'];
+        final count = data['sellerRatingCount'];
+        final hasRating = rating is num && count is num && count > 0 && rating.isFinite;
+        return Material(
+          color: theme.cardColor,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15),
+              side: BorderSide(color: theme.colorScheme.outlineVariant)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: _hasSeller ? widget.onOpen : null,
+            child: Padding(
+              padding: const EdgeInsets.all(11),
+              child: Row(children: [
+                ClipOval(child: SizedBox(width: 44, height: 44,
+                  child: (widget.sellerAvatar?.trim().isNotEmpty ?? false)
+                      ? buildProductDetailPhoto(context, widget.sellerAvatar!.trim(), BoxFit.cover, 120)
+                      : ColoredBox(color: theme.colorScheme.surfaceContainerHighest,
+                          child: Icon(Icons.person_outline, color: theme.colorScheme.onSurfaceVariant)),
+                )),
+                const SizedBox(width: 10),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
+                  Text(_tr('البائع', 'Seller'), style: theme.textTheme.bodySmall),
+                  if (hasRating) Text('★ ${rating.toStringAsFixed(1)} (${count.toInt()} ${_tr('تقييم', 'reviews')})',
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.brightness == Brightness.dark
+                          ? const Color(0xFFFFAB66) : const Color(0xFFB84909), fontWeight: FontWeight.w700)),
+                ])),
+                if (_hasSeller) ...[
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(widget.viewerId == null || widget.viewerId == widget.sellerId
+                          ? _tr('صفحة البائع', 'Seller profile')
+                          : _tr('متابعة وتقييم البائع', 'Seller profile & reviews'),
+                      textAlign: TextAlign.center, style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.brightness == Brightness.dark ? theme.colorScheme.onSurface : const Color(0xFF0C6476),
+                          fontWeight: FontWeight.w700))),
+                  Icon(widget.arabic ? Icons.chevron_left : Icons.chevron_right, size: 18),
+                ],
+              ]),
+            ),
+          ),
+        );
+      },
     );
   }
 }
