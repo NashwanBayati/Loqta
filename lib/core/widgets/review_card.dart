@@ -20,6 +20,8 @@ class ReviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    String tr(String a, String e) => ar ? a : e;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
@@ -75,7 +77,7 @@ class ReviewCard extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
-                                'Verified',
+                                tr('موثّق', 'Verified'),
                                 style: AppTextStyles.bodySmall.copyWith(
                                   color: AppColors.white,
                                   fontWeight: FontWeight.w600,
@@ -102,26 +104,26 @@ class ReviewCard extends StatelessWidget {
                     },
                     itemBuilder: (context) => [
                       if (onEdit != null)
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           value: 'edit',
                           child: Row(
                             children: [
-                              Icon(Icons.edit, size: 18),
-                              SizedBox(width: 8),
-                              Text('Edit'),
+                              const Icon(Icons.edit, size: 18),
+                              const SizedBox(width: 8),
+                              Text(tr('تعديل', 'Edit')),
                             ],
                           ),
                         ),
                       if (onDelete != null)
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           value: 'delete',
                           child: Row(
                             children: [
-                              Icon(Icons.delete,
+                              const Icon(Icons.delete,
                                   size: 18, color: AppColors.error),
-                              SizedBox(width: 8),
-                              Text('Delete',
-                                  style: TextStyle(color: AppColors.error)),
+                              const SizedBox(width: 8),
+                              Text(tr('حذف', 'Delete'),
+                                  style: const TextStyle(color: AppColors.error)),
                             ],
                           ),
                         ),
@@ -191,7 +193,7 @@ class ReviewCard extends StatelessWidget {
             const SizedBox(height: 12),
             // Review date
             Text(
-              _formatDate(review.createdAt),
+              _formatDate(context, review.createdAt),
               style: AppTextStyles.bodySmall.copyWith(
                 color: AppColors.textSecondary,
               ),
@@ -228,25 +230,8 @@ class ReviewCard extends StatelessWidget {
     );
   }
 
-  String _formatDate(DateTime date) {
-    final now = DateTime.now();
-    final difference = now.difference(date);
-
-    if (difference.inDays == 0) {
-      return 'Today';
-    } else if (difference.inDays == 1) {
-      return 'Yesterday';
-    } else if (difference.inDays < 7) {
-      return '${difference.inDays} days ago';
-    } else if (difference.inDays < 30) {
-      final weeks = (difference.inDays / 7).floor();
-      return weeks == 1 ? '1 week ago' : '$weeks weeks ago';
-    } else if (difference.inDays < 365) {
-      final months = (difference.inDays / 30).floor();
-      return months == 1 ? '1 month ago' : '$months months ago';
-    } else {
-      final years = (difference.inDays / 365).floor();
-      return years == 1 ? '1 year ago' : '$years years ago';
-    }
+  String _formatDate(BuildContext context, DateTime date) {
+    // Locale-aware calendar date avoids awkward plural rules in Arabic.
+    return MaterialLocalizations.of(context).formatCompactDate(date.toLocal());
   }
 }

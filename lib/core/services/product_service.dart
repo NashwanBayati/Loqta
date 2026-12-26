@@ -3,6 +3,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import '../models/product.dart';
 import 'discover_ranking_service.dart';
+import 'post_engagement_service.dart';
 import 'image_compression_service.dart';
 import '../../features/chat/services/chat_service.dart';
 
@@ -196,7 +197,12 @@ class ProductService extends ChangeNotifier {
       await _firestore
           .collection('products')
           .doc(productId)
-          .set(product.toJson());
+          .set(product.toJson()..addAll({
+            // A new listing cannot supply its own ranking boost. Discover
+            // calculates a display fallback until trusted engagement updates it.
+            'relevanceScore': 50, 'freshnessScore': 0, 'qualityScore': 0,
+            'engagementScore': 0, 'ratingScore': 0, 'discoverScore': 0,
+          }));
       await fetchProducts();
 
       return true;
@@ -299,71 +305,53 @@ class ProductService extends ChangeNotifier {
       }
 
       final snapshot = await query.get();
-      final List<Future<void>> backfillUpdates = [];
 
       _products = snapshot.docs.map((doc) {
         final product = Product.fromJson(doc.data() as Map<String, dynamic>);
 
-        if (product.discoverScore <= 0) {
-          final relevanceScore = product.relevanceScore;
-          final freshnessScore = DiscoverRankingService.freshnessScore(
-            product.createdAt ?? DateTime.now(),
-          );
-          final qualityScore = DiscoverRankingService.qualityScore(
-            imageCount: product.images.isNotEmpty
-                ? product.images.length
-                : (product.imageUrl.isNotEmpty ? 1 : 0),
-            description: product.description,
-            hasCity: product.city.trim().isNotEmpty,
-            hasBrandOrName: product.brand.trim().isNotEmpty,
-            filledAttributes: DiscoverRankingService.countFilledAttributes(
-              product.attributes,
-            ),
-          );
-          final engagementScore = DiscoverRankingService.engagementScore(
-            viewCount: product.viewCount,
-            likeCount: product.likeCount,
-            savedCount: product.savedBy.length,
-          );
-          final ratingScore = DiscoverRankingService.ratingScore(
-            ratingAvg: product.rating,
-            reviewCount: product.reviewCount,
-          );
-          final discoverScore = DiscoverRankingService.discoverScore(
-            relevance: relevanceScore,
-            freshness: freshnessScore,
-            quality: qualityScore,
-            engagement: engagementScore,
-            rating: ratingScore,
-          );
+        // Browsing is read-only. Derive ranking locally from listing data.
+        final relevanceScore = 50.0;
+        final freshnessScore = DiscoverRankingService.freshnessScore(
+          product.createdAt ?? DateTime.now(),
+        );
+        final qualityScore = DiscoverRankingService.qualityScore(
+          imageCount: product.images.isNotEmpty
+              ? product.images.length
+              : (product.imageUrl.isNotEmpty ? 1 : 0),
+          description: product.description,
+          hasCity: product.city.trim().isNotEmpty,
+          hasBrandOrName: product.brand.trim().isNotEmpty,
+          filledAttributes: DiscoverRankingService.countFilledAttributes(
+            product.attributes,
+          ),
+        );
+        final engagementScore = DiscoverRankingService.engagementScore(
+          viewCount: product.viewCount,
+          likeCount: product.likeCount,
+          savedCount: product.savedBy.length,
+        );
+        final ratingScore = DiscoverRankingService.ratingScore(
+          ratingAvg: product.rating,
+          reviewCount: product.reviewCount,
+        );
+        final discoverScore = DiscoverRankingService.discoverScore(
+          relevance: relevanceScore,
+          freshness: freshnessScore,
+          quality: qualityScore,
+          engagement: engagementScore,
+          rating: ratingScore,
+        );
 
-          backfillUpdates.add(
-            _firestore.collection('products').doc(product.id).update({
-              'freshnessScore': freshnessScore,
-              'qualityScore': qualityScore,
-              'engagementScore': engagementScore,
-              'ratingScore': ratingScore,
-              'discoverScore': discoverScore,
-            }),
-          );
-
-          return product.copyWith(
-            freshnessScore: freshnessScore,
-            qualityScore: qualityScore,
-            engagementScore: engagementScore,
-            ratingScore: ratingScore,
-            discoverScore: discoverScore,
-          );
-        }
-
-        return product;
+        return product.copyWith(
+          freshnessScore: freshnessScore,
+          qualityScore: qualityScore,
+          engagementScore: engagementScore,
+          ratingScore: ratingScore,
+          discoverScore: discoverScore,
+        );
       }).toList();
 
       _products.sort((a, b) => b.discoverScore.compareTo(a.discoverScore));
-
-      if (backfillUpdates.isNotEmpty) {
-        await Future.wait(backfillUpdates);
-      }
 
       // Filter by search query if provided
       if (searchQuery != null && searchQuery.isNotEmpty) {
@@ -446,7 +434,14 @@ class ProductService extends ChangeNotifier {
       await _firestore
           .collection('products')
           .doc(productId)
-          .update(updatedProduct.toJson());
+          .update(updatedProduct.toJson()
+            ..removeWhere((key, _) => const {
+              'likedBy', 'savedBy', 'likeCount', 'viewCount', 'isFavorite',
+              'isLiked', 'hasNewLikesForSeller', 'engagementScore',
+              'discoverScore', 'rating', 'reviewCount', 'relevanceScore',
+              'freshnessScore', 'qualityScore', 'ratingScore',
+              'isBoosted', 'boostUntil', 'expiresAt', 'sellerId', 'id', 'createdAt',
+            }.contains(key)));
       print('[PRODUCT] Product updated: $productId');
       await fetchProducts();
       return true;
@@ -456,6 +451,30 @@ class ProductService extends ChangeNotifier {
     } finally {
       _setLoading(false);
     }
+  }
+
+  /// Keep the current viewer's cached membership/visible counters in sync
+  /// with the authoritative transaction. Other memberships stay unchanged.
+  void applyEngagementResult(String id, String uid, PostEngagementResult result, {
+    bool updateLike = false, bool updateSave = false,
+  }) {
+    List<String> membership(List<String> previous, bool present) {
+      final next = previous.where((value) => value != uid).toList();
+      if (present) next.add(uid);
+      return next;
+    }
+    Product update(Product product) => product.id != id ? product
+        : product.copyWith(
+            likedBy: updateLike ? membership(product.likedBy, result.liked) : product.likedBy,
+            savedBy: updateSave ? membership(product.savedBy, result.saved) : product.savedBy,
+            likeCount: updateLike ? result.likeCount : product.likeCount,
+            viewCount: result.viewCount > product.viewCount ? result.viewCount : product.viewCount,
+            isFavorite: updateSave ? result.saved : product.isFavorite,
+            isLiked: updateLike ? result.liked : product.isLiked,
+          );
+    _products = _products.map(update).toList();
+    _sellerProducts = _sellerProducts.map(update).toList();
+    notifyListeners();
   }
 
   /// Search products

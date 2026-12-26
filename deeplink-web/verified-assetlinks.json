@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.loqta.nba_markt",
+      "sha256_cert_fingerprints": [
+        "54:DC:AD:7D:16:00:9B:49:17:77:8B:42:6B:08:1C:C9:03:51:64:47:9D:CE:67:12:88:BE:39:77:D1:E8:B1:30"
+      ]
+    }
+  }
+]

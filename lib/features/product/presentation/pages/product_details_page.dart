@@ -1,13 +1,17 @@
+import '../../../moderation/data/moderation_service.dart';
+import '../../../moderation/presentation/moderation_actions.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import 'package:url_launcher/url_launcher.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../../../core/models/product.dart';
+import '../../../../core/services/listing_links.dart';
+import '../../../../core/widgets/listing_share_sheet.dart';
 import '../../../../core/services/editorial_picks_service.dart';
+import '../../../../core/services/post_engagement_service.dart';
+import '../../../../core/services/product_service.dart';
 import '../../../../core/widgets/editorial_admin_action.dart';
 import '../../../../core/widgets/paid_boost_confirmation.dart';
 import '../../../../core/constants/iraq_governorates.dart';
@@ -23,13 +27,16 @@ import '../../../../l10n/app_localizations.dart';
 import '../../../account/presentation/pages/seller_profile_page.dart';
 import 'reviews_page.dart';
 import '../widgets/product_detail_gallery.dart';
+import '../../../home/presentation/widgets/discover_price_filter.dart';
 
 class ProductDetailsPage extends StatefulWidget {
   final Product product;
+  final PostEngagementService? engagementService;
 
   const ProductDetailsPage({
     Key? key,
     required this.product,
+    this.engagementService,
   }) : super(key: key);
 
   @override
@@ -124,6 +131,8 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   bool _isLiked = false;
   bool _isLiking = false;
   int _likeCount = 0;
+  int _viewCount = 0;
+  late final PostEngagementService _engagement = widget.engagementService ?? PostEngagementService();
   DateTime? _boostUntilLocal;
   bool _boostBusy = false;
 
@@ -153,6 +162,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     );
     final isOwner =
         currentUserId != null && currentUserId == widget.product.sellerId;
+    final expired = widget.product.isExpiredAt(DateTime.now());
     final listingMode =
         (widget.product.attributes['listingMode'] ?? '').toString();
     final deliveryMode =
@@ -173,6 +183,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
       appBar: CustomAppBar(
         title: _tr('تفاصيل الإعلان', 'Listing details'),
         actions: [
+          ModerationActionsButton(targetType: ReportTarget.product, targetId: widget.product.id, targetUserId: widget.product.sellerId, targetUserName: widget.product.sellerName),
           if (_canEditEditorial())
             EditorialAdminAction(kind: EditorialListingKind.product,
               listingId: widget.product.id, title: widget.product.name,
@@ -198,7 +209,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
           const SizedBox(width: 8),
         ],
       ),
-      bottomNavigationBar: ProductDetailActions(
+      bottomNavigationBar: expired && !isOwner ? null : ProductDetailActions(
         arabic: _isArabic,
         isOwner: isOwner,
         onPrimary: isOwner ? _showEditProductDialog : () => _startChatWithSeller(context),
@@ -217,6 +228,22 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (expired) ...[
+                    _sectionCard(child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_tr('انتهت مدة الإعلان', 'Listing expired'),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: theme.colorScheme.error, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(isOwner
+                            ? _tr('هذا الإعلان مخفي من اكتشف. يمكنك تجديده من حسابي ← منتجاتي.',
+                                  'This listing is hidden from Discover. Renew it from Account → My Products.')
+                            : _tr('هذا الإعلان لم يعد متاحاً.', 'This listing is no longer available.')),
+                      ],
+                    )),
+                    const SizedBox(height: 10),
+                  ],
                   ProductDetailGallery(
                     sources: imageSources,
                     arabic: _isArabic,
@@ -230,7 +257,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                         Text(widget.product.name,
                             style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
                         const SizedBox(height: 4),
-                        Text('${_fmtNum(widget.product.price)} ${_currencyLabel(widget.product.currency)}',
+                        Text('${formatDiscoverAmount(widget.product.price)} ${_currencyLabel(widget.product.currency)}',
                             style: theme.textTheme.headlineSmall?.copyWith(
                                 color: priceColor, fontWeight: FontWeight.w900)),
                         const SizedBox(height: 8),
@@ -242,8 +269,9 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                                   _conditionLabel(widget.product.condition)),
                             if (listingMode.isNotEmpty)
                               _buildMetaChip(context, Icons.sell_outlined, _listingModeLabel(listingMode)),
-                            _buildMetaChip(context, Icons.inventory_2_outlined,
-                                widget.product.isInStock ? _tr('متوفر', 'In stock') : _tr('غير متوفر', 'Out of stock')),
+                            _buildMetaChip(context, expired ? Icons.timer_off_outlined : Icons.inventory_2_outlined,
+                                expired ? _tr('منتهي', 'Expired')
+                                  : widget.product.isInStock ? _tr('متوفر', 'In stock') : _tr('غير متوفر', 'Out of stock')),
                           ],
                         ),
                         const SizedBox(height: 12),
@@ -256,7 +284,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                               _metaItem(Icons.near_me_outlined,
                                   '${distanceKm < 10 ? distanceKm.toStringAsFixed(1) : _fmtNum(distanceKm)} ${_tr('كم', 'km')}'),
                             _metaItem(Icons.visibility_outlined,
-                                '${widget.product.viewCount} ${_tr('مشاهدة', 'views')}'),
+                                '$_viewCount ${_tr('مشاهدة', 'views')}'),
                             _metaItem(Icons.thumb_up_outlined,
                                 '$_likeCount ${_tr('إعجاب', 'likes')}'),
                           ],
@@ -370,7 +398,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
-                        onPressed: _boostBusy ? null : _boostProduct,
+                        onPressed: _boostBusy || expired ? null : _boostProduct,
                         icon: const Icon(Icons.rocket_launch),
                         label: Text(_tr('ترويج مدفوع (30 عملة)',
                             'Paid boost (30 coins)')),
@@ -558,18 +586,17 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   @override
   void initState() {
     super.initState();
-    final currentUserId = context.read<EnhancedAuthService>().user?.uid;
-    _isFavorite = currentUserId != null
-        ? widget.product.savedBy.contains(currentUserId) ||
-            widget.product.isFavorite
-        : widget.product.isFavorite;
-    _isLiked = currentUserId != null
-        ? widget.product.likedBy.contains(currentUserId) ||
-            widget.product.isLiked
-        : widget.product.isLiked;
-    _likeCount = widget.product.likeCount > 0
-        ? widget.product.likeCount
-        : widget.product.likedBy.length;
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    _isFavorite = uid != null && !auth.isGuest && widget.product.savedBy.contains(uid);
+    _isLiked = uid != null && !auth.isGuest && widget.product.likedBy.contains(uid);
+    _likeCount = widget.product.likeCount > widget.product.likedBy.length
+        ? widget.product.likeCount : widget.product.likedBy.length;
+    _viewCount = widget.product.viewCount;
+    if (uid != null && !auth.isGuest && auth.user?.isAnonymous == false &&
+        uid != widget.product.sellerId) {
+      _recordView(uid);
+    }
     _boostUntilLocal = widget.product.boostUntil;
     if (widget.product.sizes.isNotEmpty) {
       _selectedSize = widget.product.sizes.first;
@@ -588,9 +615,15 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
       final appUser = authService.appUser;
 
       // Use guest user if not authenticated
-      final userId = currentUser?.uid ?? 'guest_user';
-      final userName = currentUser?.displayName ?? 'زائر';
-      final userAvatar = appUser?.profileImageUrl ?? currentUser?.photoURL;
+      if (currentUser == null || currentUser.isAnonymous || authService.isGuest) {
+        if (context.mounted) Navigator.pushNamed(context, '/auth');
+        return;
+      }
+      final targetId = widget.product.sellerId;
+      if (targetId == null || targetId.isEmpty || targetId == currentUser.uid) return;
+      final userId = currentUser.uid;
+      final userName = currentUser.displayName ?? _tr('مستخدم','User');
+      final userAvatar = appUser?.profileImageUrl ?? currentUser.photoURL;
 
       // Create or get existing chat with seller in Firestore
       final chatService = ChatService();
@@ -598,7 +631,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         userId1: userId,
         userName1: userName,
         userAvatar1: userAvatar,
-        userId2: widget.product.sellerId ?? 'seller_unknown',
+        userId2: targetId,
         userName2: widget.product.sellerName ?? 'البائع',
         userAvatar2: widget.product.sellerAvatar,
         productId: widget.product.id,
@@ -631,128 +664,23 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
               content: Text(
-                  _tr('خطأ في فتح المحادثة: $e', 'Error opening chat: $e'))),
+                  _tr('لا يمكن بدء المحادثة حالياً.', 'Messaging is currently unavailable.'))),
         );
       }
     }
   }
 
   void _showShareOptions(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) => Material(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(16),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Handle
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).dividerColor,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 20),
-              // Title
-              Text(
-                _tr('مشاركة المنتج', 'Share Product'),
-                style: AppTextStyles.titleMedium.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 20),
-              // Copy Link Option
-              ListTile(
-                leading: const Icon(Icons.link),
-                title: Text(_tr('نسخ الرابط', 'Copy Link')),
-                onTap: () {
-                  _copyProductLink();
-                  Navigator.pop(context);
-                },
-              ),
-              // WhatsApp Share Option
-              ListTile(
-                leading: const Icon(Icons.chat),
-                title: Text(_tr('مشاركة على WhatsApp', 'Share on WhatsApp')),
-                onTap: () {
-                  _shareOnWhatsApp();
-                  Navigator.pop(context);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+    final product = widget.product;
+    ListingShareSheet.show(
+      context,
+      link: product.isInStock &&
+          (product.expiresAt == null || product.expiresAt!.isAfter(DateTime.now()))
+          ? ListingLink.fromCollection('products', product.id) : null,
+      title: product.name,
+      price: productSharePrice(product.price, product.currency, arabic: _isArabic),
+      city: _cityLabel,
     );
-  }
-
-  void _copyProductLink() {
-    final message =
-        '🛍️ ${_tr('اطلع على هذا المنتج في تطبيق LOQTA!', 'Check out this product on LOQTA!')}\n\n'
-        '📦 ${_tr('المنتج', 'Product')}: ${widget.product.name}\n'
-        '💰 ${_tr('السعر', 'Price')}: ${widget.product.price.toStringAsFixed(2)} \$\n'
-        '📍 ${_tr('المدينة', 'City')}: ${_cityLabel}\n\n'
-        '${_tr('حمّل تطبيق LOQTA مجاناً:', 'Download LOQTA app for free:')}\n'
-        '▶ Android: https://play.google.com/store/apps/details?id=com.loqta.nba_markt';
-
-    Clipboard.setData(ClipboardData(text: message)).then((_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_tr('تم نسخ معلومات المنتج', 'Product info copied')),
-            duration: const Duration(seconds: 2),
-          ),
-        );
-      }
-    });
-  }
-
-  void _shareOnWhatsApp() async {
-    try {
-      final message = Uri.encodeComponent(
-          '🛍️ ${_tr('اطلع على هذا المنتج في تطبيق LOQTA!', 'Check out this product on LOQTA!')}\n\n'
-          '📦 ${_tr('المنتج', 'Product')}: ${widget.product.name}\n'
-          '💰 ${_tr('السعر', 'Price')}: ${widget.product.price.toStringAsFixed(2)} \$\n'
-          '📍 ${_tr('المدينة', 'City')}: ${_cityLabel}\n\n'
-          '${_tr('حمّل تطبيق LOQTA مجاناً:', 'Download LOQTA app for free:')}\n'
-          '▶ Android: https://play.google.com/store/apps/details?id=com.loqta.nba_markt');
-
-      final whatsappUrl = 'https://wa.me/?text=$message';
-
-      if (await canLaunchUrl(Uri.parse(whatsappUrl))) {
-        await launchUrl(Uri.parse(whatsappUrl));
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_tr(
-                'WhatsApp غير مثبت',
-                'WhatsApp is not installed',
-              )),
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_tr(
-              'خطأ في المشاركة',
-              'Error sharing',
-            )),
-          ),
-        );
-      }
-    }
   }
 
   Widget _buildColorSelector() {
@@ -826,11 +754,11 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
       },
       {
         'label': _tr('الإعجابات', 'Likes'),
-        'value': '${widget.product.likeCount}'
+        'value': '$_likeCount'
       },
       {
         'label': _tr('المشاهدات', 'Views'),
-        'value': '${widget.product.viewCount}'
+        'value': '$_viewCount'
       },
       if (createdAt != null)
         {'label': _tr('تاريخ النشر', 'Posted'), 'value': formatDate(createdAt)},
@@ -1117,64 +1045,70 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     }
   }
 
+  String? _engagementUid() {
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest || auth.user?.isAnonymous == true) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _tr('سجّل الدخول أولاً', 'Please sign in first'))));
+      return null;
+    }
+    return uid;
+  }
+
+  bool _sameViewer(String uid) => mounted &&
+      context.read<EnhancedAuthService>().user?.uid == uid &&
+      !context.read<EnhancedAuthService>().isGuest;
+
+  void _syncCachedProduct(String uid, PostEngagementResult result, {
+    bool updateLike = false, bool updateSave = false,
+  }) {
+    context.read<ProductService?>()?.applyEngagementResult(widget.product.id, uid, result,
+      updateLike: updateLike, updateSave: updateSave);
+  }
+
+  Future<void> _recordView(String uid) async {
+    try {
+      final result = await _engagement.recordView(EngagementListingKind.product, widget.product.id);
+      if (!_sameViewer(uid)) return;
+      setState(() {
+        if (result.viewCount > _viewCount) _viewCount = result.viewCount;
+      });
+      _syncCachedProduct(uid, result);
+    } catch (_) {
+      // A failed metrics request must never prevent viewing a public listing.
+    }
+  }
+
   Future<void> _toggleFavorite() async {
-    final userId = context.read<EnhancedAuthService>().user?.uid;
-    if (userId == null || _isSavingFavorite) return;
-
-    final previousFavorite = _isFavorite;
-    final nextFavorite = !_isFavorite;
-
+    if (_isSavingFavorite) return;
+    final uid = _engagementUid();
+    if (uid == null) return;
+    final previous = _isFavorite;
+    final desired = !previous;
     setState(() {
       _isSavingFavorite = true;
-      _isFavorite = nextFavorite;
-      widget.product.isFavorite = nextFavorite;
+      _isFavorite = desired;
+      widget.product.isFavorite = desired;
     });
-
     try {
-      final postRef = FirebaseFirestore.instance
-          .collection('products')
-          .doc(widget.product.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) throw Exception('Product not found');
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final savedBy = List<String>.from(
-            data['savedBy'] as List? ?? data['likedBy'] as List? ?? const []);
-
-        var changed = false;
-        if (nextFavorite && !savedBy.contains(userId)) {
-          savedBy.add(userId);
-          changed = true;
-        } else if (!nextFavorite && savedBy.contains(userId)) {
-          savedBy.remove(userId);
-          changed = true;
-        }
-
-        if (changed) {
-          tx.update(postRef, {
-            'savedBy': savedBy,
-          });
-        }
-      });
-    } catch (_) {
-      if (!mounted) return;
+      final result = await _engagement.setSaved(EngagementListingKind.product, widget.product.id, desired);
+      if (!_sameViewer(uid)) return;
       setState(() {
-        _isFavorite = previousFavorite;
-        widget.product.isFavorite = previousFavorite;
+        _isFavorite = result.saved;
+        widget.product.isFavorite = result.saved;
+      });
+      _syncCachedProduct(uid, result, updateSave: true);
+    } catch (_) {
+      if (!_sameViewer(uid)) return;
+      setState(() {
+        _isFavorite = previous;
+        widget.product.isFavorite = previous;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(
-                _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))),
-      );
+        SnackBar(content: Text(_tr('تعذر حفظ المفضلة', 'Failed to save favorite'))));
     } finally {
-      if (mounted) {
-        setState(() {
-          _isSavingFavorite = false;
-        });
-      }
+      if (mounted) setState(() => _isSavingFavorite = false);
     }
   }
 
@@ -1287,65 +1221,36 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   }
 
   Future<void> _toggleLike() async {
-    final likerId = context.read<EnhancedAuthService>().user?.uid;
-    if (likerId == null || _isLiking) return;
-
+    if (_isLiking) return;
+    final uid = _engagementUid();
+    if (uid == null) return;
     final previousLiked = _isLiked;
-    final previousLikeCount = _likeCount;
-    final nextLiked = !_isLiked;
-
+    final previousCount = _likeCount;
+    final desired = !previousLiked;
     setState(() {
       _isLiking = true;
-      _isLiked = nextLiked;
-      _likeCount =
-          nextLiked ? _likeCount + 1 : (_likeCount - 1).clamp(0, 1 << 30);
+      _isLiked = desired;
+      _likeCount = desired ? _likeCount + 1 : (_likeCount - 1).clamp(0, 1 << 30).toInt();
     });
-
     try {
-      final postRef = FirebaseFirestore.instance
-          .collection('products')
-          .doc(widget.product.id);
-
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snap = await tx.get(postRef);
-        if (!snap.exists) throw Exception('Product not found');
-
-        final data = snap.data() ?? <String, dynamic>{};
-        final likedBy = List<String>.from(data['likedBy'] as List? ?? const []);
-
-        if (nextLiked && !likedBy.contains(likerId)) {
-          likedBy.add(likerId);
-        } else if (!nextLiked && likedBy.contains(likerId)) {
-          likedBy.remove(likerId);
-        }
-
-        tx.update(postRef, {
-          'likedBy': likedBy,
-          'likeCount': likedBy.length,
-          'hasNewLikesForSeller': nextLiked,
-        });
-
-        if (mounted) {
-          setState(() {
-            _likeCount = likedBy.length;
-          });
-        }
+      final result = await _engagement.setLiked(EngagementListingKind.product, widget.product.id, desired);
+      if (!_sameViewer(uid)) return;
+      setState(() {
+        _isLiked = result.liked;
+        _likeCount = result.likeCount;
+        widget.product.isLiked = result.liked;
       });
+      _syncCachedProduct(uid, result, updateLike: true);
     } catch (_) {
-      if (!mounted) return;
+      if (!_sameViewer(uid)) return;
       setState(() {
         _isLiked = previousLiked;
-        _likeCount = previousLikeCount;
+        _likeCount = previousCount;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_tr('تعذر حفظ الإعجاب', 'Failed to save like'))),
-      );
+        SnackBar(content: Text(_tr('تعذر حفظ الإعجاب', 'Failed to save like'))));
     } finally {
-      if (mounted) {
-        setState(() {
-          _isLiking = false;
-        });
-      }
+      if (mounted) setState(() => _isLiking = false);
     }
   }
 
@@ -1453,7 +1358,7 @@ class _ProductSellerCardState extends State<_ProductSellerCard> {
 
   void _resolveSummary() {
     _summary = _hasSeller && widget.viewerId != null && widget.viewerId != 'guest_user'
-        ? FirebaseFirestore.instance.collection('users').doc(widget.sellerId!).snapshots()
+        ? FirebaseFirestore.instance.collection('public_profiles').doc(widget.sellerId!).snapshots()
         : null;
   }
   @override

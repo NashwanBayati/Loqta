@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/chat_message.dart';
+import 'private_chat_image.dart';
 import '../../constants/chat_constants.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
@@ -195,36 +196,9 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _buildMessageImage(String path) {
-    final isNetwork = path.startsWith('http://') || path.startsWith('https://');
-    if (isNetwork) {
-      return Image.network(
-        path,
-        width: 78,
-        height: 78,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => Container(
-          width: 78,
-          height: 78,
-          color: Colors.black12,
-          child: const Icon(Icons.broken_image_outlined),
-        ),
-      );
-    }
-
-    return Image.file(
-      File(path),
-      width: 78,
-      height: 78,
-      fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => Container(
-        width: 78,
-        height: 78,
-        color: Colors.black12,
-        child: const Icon(Icons.broken_image_outlined),
-      ),
-    );
-  }
+  Widget _buildMessageImage(String path) => PrivateChatImage(
+    path: path, chatId: message.chatId, senderId: message.senderId,
+    width: 78, height: 78, fit: BoxFit.cover);
 
   void _openImageViewer(
       BuildContext context, List<String> paths, int initialIndex) {
@@ -241,16 +215,12 @@ class MessageBubble extends StatelessWidget {
                 itemCount: paths.length,
                 itemBuilder: (context, index) {
                   final path = paths[index];
-                  final isNetwork =
-                      path.startsWith('http://') || path.startsWith('https://');
                   return InteractiveViewer(
                     minScale: 0.8,
                     maxScale: 4,
-                    child: Center(
-                      child: isNetwork
-                          ? Image.network(path, fit: BoxFit.contain)
-                          : Image.file(File(path), fit: BoxFit.contain),
-                    ),
+                    child: Center(child: PrivateChatImage(
+                      path: path, chatId: message.chatId,
+                      senderId: message.senderId, fit: BoxFit.contain)),
                   );
                 },
               ),

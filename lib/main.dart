@@ -15,10 +15,12 @@ import 'core/constants/app_constants.dart';
 import 'core/providers/firebase_provider.dart';
 import 'core/providers/language_provider.dart';
 import 'core/providers/theme_provider.dart';
-import 'core/services/cart_service.dart';
 import 'core/services/enhanced_auth_service.dart';
 import 'core/services/firebase_database_service.dart';
 import 'core/services/product_service.dart';
+import 'core/services/listing_links.dart';
+import 'core/services/listing_link_router.dart';
+import 'core/widgets/external_listing_page.dart';
 import 'core/services/product_cleanup_service.dart';
 import 'core/services/coin_service.dart';
 import 'core/services/chat_presence_service.dart';
@@ -169,7 +171,6 @@ class _AppBootstrapState extends State<AppBootstrap> {
           providers: [
             ChangeNotifierProvider(create: (context) => ThemeProvider()),
             ChangeNotifierProvider(create: (context) => LanguageProvider()),
-            ChangeNotifierProvider(create: (context) => CartService()),
             ChangeNotifierProvider(create: (context) => EnhancedAuthService()),
             ChangeNotifierProvider(
                 create: (context) => FirebaseDatabaseService()),
@@ -253,12 +254,19 @@ class LoqtaApp extends StatefulWidget {
 class _LoqtaAppState extends State<LoqtaApp> {
   final appLinks = AppLinks();
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  late final ListingLinkRouter _listingRouter = ListingLinkRouter(_navigatorKey);
 
   @override
   void initState() {
     super.initState();
-    _initDeepLinks();
-    _initPushOpenHandlers();
+    if (!kIsWeb) {
+      _listingRouter.start(
+        initial: () async =>
+            await appLinks.getLatestAppLink() ?? await appLinks.getInitialAppLink(),
+        events: appLinks.uriLinkStream,
+      );
+      _initPushOpenHandlers();
+    }
   }
 
   Future<void> _initPushOpenHandlers() async {
@@ -292,10 +300,16 @@ class _LoqtaAppState extends State<LoqtaApp> {
     final currentUserId = currentUser?.uid ?? '';
     if (currentUserId.isEmpty) return;
 
-    final chatDoc =
-        await FirebaseFirestore.instance.collection('chats').doc(chatId).get();
-
-    if (!chatDoc.exists) return;
+    DocumentSnapshot<Map<String, dynamic>> chatDoc;
+    try {
+      chatDoc = await FirebaseFirestore.instance.collection('chats').doc(chatId)
+          .get(const GetOptions(source: Source.server));
+    } catch (_) {
+      // Deleted, blocked, offline, or otherwise unavailable. Never navigate
+      // using an unverified cached conversation after an account switch.
+      return;
+    }
+    if (!chatDoc.exists || FirebaseAuth.instance.currentUser?.uid != currentUserId) return;
 
     final data = chatDoc.data() ?? <String, dynamic>{};
     final participantId1 = (data['participant_id_1'] ?? '').toString();
@@ -307,6 +321,9 @@ class _LoqtaAppState extends State<LoqtaApp> {
         (data['participant_name_2'] ?? 'Unknown').toString();
     final participantAvatar2 = data['participant_avatar_2']?.toString();
 
+    if (participantId1.isEmpty || participantId2.isEmpty ||
+        participantId1 == participantId2 ||
+        (participantId1 != currentUserId && participantId2 != currentUserId)) return;
     final isFirst = participantId1 == currentUserId;
     final otherUserId = isFirst ? participantId2 : participantId1;
     final otherUserName = isFirst ? participantName2 : participantName1;
@@ -332,28 +349,17 @@ class _LoqtaAppState extends State<LoqtaApp> {
     );
   }
 
-  void _initDeepLinks() {
-    // Listen for deep links
-    appLinks.uriLinkStream.listen(
-      (uri) {
-        _handleDeepLink(uri);
-      },
-      onError: (err) {
-        debugPrint('Deep Link Error: $err');
-      },
-    );
+  @override
+  void dispose() {
+    _listingRouter.dispose();
+    super.dispose();
   }
 
-  void _handleDeepLink(Uri uri) {
-    debugPrint('Deep Link received: $uri');
-
-    if (uri.scheme == 'nbamarkt') {
-      if (uri.host == 'product' && uri.pathSegments.isNotEmpty) {
-        final productId = uri.pathSegments.first;
-        // Navigate to product
-        _navigatorKey.currentState?.pushNamed('/product', arguments: productId);
-      }
-    }
+  Widget _listingRoute(BuildContext context, String collection) {
+    final id = ModalRoute.of(context)?.settings.arguments;
+    final link = id is String ? ListingLink.fromCollection(collection, id) : null;
+    if (link == null) return const UnavailableListingPage(invalidLink: true);
+    return ExternalListingPage(link: link);
   }
 
   @override
@@ -362,6 +368,7 @@ class _LoqtaAppState extends State<LoqtaApp> {
       builder: (context, themeProvider, languageProvider, child) {
         return MaterialApp(
           navigatorKey: _navigatorKey,
+          navigatorObservers: [_listingRouter],
           title: AppConstants.appName,
           theme: AppTheme.lightTheme(),
           darkTheme: AppTheme.darkTheme(),
@@ -385,6 +392,8 @@ class _LoqtaAppState extends State<LoqtaApp> {
             '/simple-auth': (context) => EnhancedAuthPage(),
             '/home': (context) => const HomePage(),
             '/product-upload': (context) => const ProductUploadPage(),
+            '/product': (context) => _listingRoute(context, 'products'),
+            '/service': (context) => _listingRoute(context, 'services'),
             '/admin-dashboard': (context) => const AdminDashboardPage(),
           },
         );

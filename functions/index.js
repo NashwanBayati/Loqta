@@ -1,6 +1,14 @@
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 admin.initializeApp();
+const {resolveChatNotificationTarget} = require('./chat-notification-target');
+exports.projectPublicProfile = require('./public_profiles').createPublicProfileTrigger(functions, admin);
+const economy = require('./coin-economy');
+exports.coinOperation = economy.coinOperation;
+exports.rewardNewProduct = economy.rewardNewProduct;
+exports.rewardNewService = economy.rewardNewService;
+exports.mutatePostEngagement = require('./post-engagement').mutatePostEngagement;
+exports.mutateSellerEngagement = require('./post-engagement').mutateSellerEngagement;
 
 async function deleteChatMessages(chatRef) {
   while (true) {
@@ -94,6 +102,12 @@ async function deleteUserAuxiliaryData(userId) {
     deleteQueryInBatches(txQuery),
     deleteUserNotificationsSubcollection(userId),
     deleteQueryInBatches(admin.firestore().collection('users').doc(userId).collection('private_settings')),
+    deleteQueryInBatches(admin.firestore().collection('users').doc(userId).collection('engagement_views')),
+    deleteQueryInBatches(admin.firestore().collection('users').doc(userId).collection('blocked_users')),
+    deleteQueryInBatches(admin.firestore().collection('users').doc(userId).collection('archived_chats')),
+    deleteQueryInBatches(admin.firestore().collection('users').doc(userId).collection('seller_ratings')),
+    deleteQueryInBatches(admin.firestore().collection('users').doc(userId).collection('following')),
+    deleteQueryInBatches(admin.firestore().collection('users').doc(userId).collection('followers')),
   ]);
 }
 
@@ -105,6 +119,7 @@ async function deleteUserCompletely(userId) {
   ]);
 
   await admin.firestore().collection('users').doc(userId).delete();
+  await admin.firestore().collection('public_profiles').doc(userId).delete();
 
   try {
     await admin.auth().deleteUser(userId);
@@ -226,26 +241,31 @@ exports.processPendingAccountDeletions = functions.pubsub
 exports.sendChatNotification = functions.firestore
   .document('chats/{chatId}/messages/{messageId}')
   .onCreate(async (snap, context) => {
-    const message = snap.data();
-    const receiverId = message.receiverId;
-    const senderId = message.senderId;
-    const senderName = message.senderName || 'مجهول';
-
-    if (!receiverId) return null;
-    if (senderId && receiverId === senderId) return null;
-
+    const message = snap.data() || {};
+    const chatDoc = await snap.ref.parent.parent.get();
+    const target = resolveChatNotificationTarget(chatDoc.exists ? chatDoc.data() : null, message);
+    if (!target) return null;
+    const {senderId, receiverId} = target;
+    if (chatDoc.get('chat_type') !== 'support') {
+      const users = admin.firestore().collection('users');
+      const [senderBlocked, recipientBlocked] = await Promise.all([
+        users.doc(senderId).collection('blocked_users').doc(receiverId).get(),
+        users.doc(receiverId).collection('blocked_users').doc(senderId).get(),
+      ]);
+      if (senderBlocked.exists || recipientBlocked.exists) return null;
+    }
     const userDoc = await admin.firestore().collection('users').doc(receiverId).get();
     if (!userDoc.exists) return null;
-
     const fcmToken = userDoc.get('fcmToken');
-    if (!fcmToken) return null;
+    if (typeof fcmToken !== 'string' || !fcmToken) return null;
 
-    const rawText = typeof message.text === 'string' ? message.text.trim() : '';
-    const body = rawText || 'لديك رسالة جديدة';
-
+    // Avoid exposing location, phone, message contents or support subject
+    // on a locked screen or via an untrusted client-provided recipient.
+    const senderName = 'لُگطة';
+    const body = 'لديك رسالة جديدة';
     const payload = {
       notification: {
-        title: `رسالة جديدة من ${senderName}`,
+        title: 'رسالة جديدة في لُگطة',
         body,
       },
       data: {
@@ -426,22 +446,15 @@ exports.sendWeeklySellerNotification = functions.pubsub
     return sendBroadcastNotification({ title: pick.title, body: pick.body, type: 'promo_sell' });
   });
 
+// Keep the existing scheduler identity for a coordinated deployment, but
+// never erase a shared conversation just because its listing was removed or
+// a historical client wrote an expired retention marker. Personal archives
+// are independent; only explicit, authorized account deletion removes data.
 exports.cleanupDeletedListingChats = functions.pubsub
   .schedule('0 3 * * *')
   .timeZone('Asia/Baghdad')
   .onRun(async () => {
-    const now = admin.firestore.Timestamp.now();
-    const chatsSnap = await admin.firestore()
-      .collection('chats')
-      .where('linked_listing_deleted', '==', true)
-      .where('chat_delete_after', '<=', now)
-      .get();
-
-    for (const chatDoc of chatsSnap.docs) {
-      await deleteChatMessages(chatDoc.ref);
-      await chatDoc.ref.delete();
-    }
-
+    functions.logger.info('Shared chat history retained; automatic listing chat deletion is disabled.');
     return null;
   });
 

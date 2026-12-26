@@ -113,6 +113,33 @@ class EditorialSourceStatus {
   }
 }
 
+enum EditorialSourceIssue { missing, unavailable, expired, oldDateFormat }
+
+class EditorialSourceException implements Exception {
+  const EditorialSourceException(this.issue);
+  final EditorialSourceIssue issue;
+}
+
+/// Give admins a useful explanation before attempting a write the server will
+/// reject. Legacy string expiry is interpreted for the explanation only: the
+/// Firestore rule still requires a genuine Timestamp for an active listing.
+EditorialSourceIssue? editorialSourceIssue(
+    EditorialListingKind kind, Map<String, dynamic>? data, DateTime now) {
+  if (data == null) return EditorialSourceIssue.missing;
+  final title = data[kind == EditorialListingKind.product ? 'name' : 'title'];
+  if (title is! String || title.trim().isEmpty ||
+      (kind == EditorialListingKind.product && (data['isInStock'] ?? true) != true)) {
+    return EditorialSourceIssue.unavailable;
+  }
+  final rawExpiry = data['expiresAt'];
+  if (rawExpiry == null) return null;
+  final expiry = rawExpiry is Timestamp ? rawExpiry.toDate()
+      : rawExpiry is String ? DateTime.tryParse(rawExpiry) : null;
+  if (expiry != null && !expiry.isAfter(now)) return EditorialSourceIssue.expired;
+  if (rawExpiry is! Timestamp) return EditorialSourceIssue.oldDateFormat;
+  return null;
+}
+
 class EditorialPicksService {
   final FirebaseFirestore _db;
   EditorialPicksService({FirebaseFirestore? firestore})
@@ -163,6 +190,12 @@ class EditorialPicksService {
     return _db.runTransaction((transaction) async {
       final ref = _collection.doc(pick.key);
       final current = await transaction.get(ref);
+      final sourceCollection = pick.kind == EditorialListingKind.product
+          ? 'products' : 'services';
+      final source = await transaction.get(
+          _db.collection(sourceCollection).doc(pick.listingId));
+      final issue = editorialSourceIssue(pick.kind, source.data(), DateTime.now());
+      if (issue != null) throw EditorialSourceException(issue);
       if (!_same(EditorialPick.decode(current.id, current.data()), expected) ||
           (current.exists && expected == null)) {
         throw StateError('Editorial schedule changed; reopen the editor');

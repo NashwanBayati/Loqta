@@ -81,11 +81,18 @@ class AppUser {
     };
   }
 
+  static DateTime? _date(dynamic value) {
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    if (value is String) return DateTime.tryParse(value);
+    return null;
+  }
+
   /// Create AppUser from Firestore document
   factory AppUser.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
     return AppUser(
-      userId: data['userId'] ?? '',
+      userId: doc.id,
       name: data['name'],
       email: data['email'],
       phoneNumber: data['phoneNumber'],
@@ -93,8 +100,8 @@ class AppUser {
       hasWhatsApp: data['hasWhatsApp'] ?? false,
       authProvider: data['authProvider'] ?? 'email',
       profileImageUrl: data['profileImageUrl'],
-      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      updatedAt: (data['updatedAt'] as Timestamp?)?.toDate(),
+      createdAt: _date(data['createdAt']) ?? DateTime.now(),
+      updatedAt: _date(data['updatedAt']),
       homeGovernorate1: data['homeGovernorate1'],
       homeArea1: data['homeArea1'],
       homeAddress1Lat: data['homeAddress1Lat']?.toDouble(),
@@ -185,5 +192,5 @@ class AppUser {
 
   @override
   String toString() =>
-      'AppUser(userId: $userId, name: $name, email: $email, phone: $phoneNumber, provider: $authProvider)';
+      'AppUser(userId: $userId, provider: $authProvider)';
 }

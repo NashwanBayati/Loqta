@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
-import '../../constants/chat_constants.dart';
 import '../widgets/chat_list_item.dart';
 import 'chat_detail_page.dart';
 import '../../services/chat_service.dart';
@@ -21,6 +20,7 @@ class _ChatListPageState extends State<ChatListPage> {
   String _filter = 'all';
   String? _streamUid;
   Stream<List<Chat>>? _stream;
+  Stream<Set<String>>? _archiveStream;
 
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
   String _tr(String ar, String en) => _ar ? ar : en;
@@ -51,6 +51,7 @@ class _ChatListPageState extends State<ChatListPage> {
       _streamUid = userId;
       _query = ''; _filter = 'all'; _search.clear();
       _stream = _chatService.getUserChats(userId);
+      _archiveStream = _chatService.watchArchivedChats(userId);
     }
     return Scaffold(
       appBar: AppBar(
@@ -58,7 +59,19 @@ class _ChatListPageState extends State<ChatListPage> {
         centerTitle: false,
         elevation: 0,
       ),
-      body: StreamBuilder<List<Chat>>(
+      body: StreamBuilder<Set<String>>(
+        key: ValueKey('archived:$userId'), stream: _archiveStream,
+        builder: (context, archive) {
+          if (archive.connectionState == ConnectionState.waiting && !archive.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (archive.hasError) {
+            return Center(child: FilledButton.icon(
+              onPressed: () => setState(() { _archiveStream = _chatService.watchArchivedChats(userId); }),
+              icon: const Icon(Icons.refresh), label: Text(_tr('تعذر التحميل، أعد المحاولة', 'Could not load messages. Retry'))));
+          }
+          final archived = archive.data ?? <String>{};
+          return StreamBuilder<List<Chat>>(
         key: ValueKey(userId), stream: _stream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
@@ -82,7 +95,7 @@ class _ChatListPageState extends State<ChatListPage> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    ChatConstants.noChatsYet,
+                    _tr('لا توجد محادثات بعد', 'No chats yet'),
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),
@@ -96,8 +109,9 @@ class _ChatListPageState extends State<ChatListPage> {
           }
 
           final all = snapshot.data!;
-          final unread = all.where((c) => (c.unreadCount[userId] ?? 0) > 0).length;
+          final unread = all.where((c) => !archived.contains(c.id) && (c.unreadCount[userId] ?? 0) > 0).length;
           final chats = all.where((c) {
+            if ((_filter == 'archived') != archived.contains(c.id)) return false;
             final other = c.participantId1 == userId ? c.participantName2 : c.participantName1;
             if (_filter == 'unread' && (c.unreadCount[userId] ?? 0) == 0) return false;
             if (_filter == 'listing' && (c.isSupport || c.productId?.isNotEmpty != true)) return false;
@@ -119,12 +133,18 @@ class _ChatListPageState extends State<ChatListPage> {
                 for (final entry in {
                   'all': _tr('الكل', 'All'), 'unread': _tr('غير المقروءة ($unread)', 'Unread ($unread)'),
                   'listing': _tr('الإعلانات', 'Listings'), 'support': _tr('الإدارة', 'Support'),
+                  'archived': _tr('الأرشيف', 'Archived'),
                 }.entries) Padding(padding: const EdgeInsetsDirectional.only(end: 7), child: ChoiceChip(
                   key: ValueKey('chat-filter:${entry.key}'),
                   label: Text(entry.value), selected: _filter == entry.key,
                   onSelected: (_) => setState(() => _filter = entry.key),
                 )),
               ])),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+              child: Text(_filter == 'archived'
+                ? _tr('اسحب محادثة لإعادتها إلى الرسائل.', 'Swipe a chat to restore it to messages.')
+                : _tr('اسحب محادثة لأرشفتها عندك فقط.', 'Swipe a chat to archive it for yourself only.'),
+                style: Theme.of(context).textTheme.bodySmall)),
             Expanded(child: chats.isEmpty ? Center(child: Text(_tr('لا توجد محادثات مطابقة', 'No matching chats'))) :
             ListView.builder(
             itemCount: chats.length,
@@ -151,19 +171,20 @@ class _ChatListPageState extends State<ChatListPage> {
                 background: Container(
                   alignment: Alignment.centerRight,
                   padding: const EdgeInsets.symmetric(horizontal: 20),
-                  color: Colors.red,
-                  child: const Icon(Icons.delete_outline, color: Colors.white),
+                  color: Theme.of(context).colorScheme.primary,
+                  child: Icon(archived.contains(chat.id) ? Icons.unarchive_outlined : Icons.archive_outlined,
+                    color: Theme.of(context).colorScheme.onPrimary),
                 ),
                 confirmDismiss: (_) async {
-                  if (await _confirmDeleteChat(context) != true) return false;
+                  final restoring = archived.contains(chat.id);
                   try {
-                    await _chatService.deleteChat(chat.id);
-                    return true;
+                    await _chatService.setChatArchived(chat.id, !restoring);
                   } catch (_) {
                     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text(_tr('تعذر حذف المحادثة', 'Could not delete the conversation'))));
-                    return false;
+                      content: Text(_tr('تعذر تحديث الأرشيف', 'Could not update archive'))));
                   }
+                  // Wait for the personal archive stream to remove this row.
+                  return false;
                 },
                 child: ChatListItem(
                   chatId: chat.id,
@@ -208,29 +229,8 @@ class _ChatListPageState extends State<ChatListPage> {
             )),
           ]);
         },
-      ),
-    );
-  }
-
-  Future<bool?> _confirmDeleteChat(BuildContext context) {
-    return showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('حذف المحادثة'),
-        content: const Text('هل تريد حذف المحادثة وجميع الرسائل؟'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('إلغاء'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text(
-              'حذف',
-              style: TextStyle(color: Colors.red),
-            ),
-          ),
-        ],
+      );
+      },
       ),
     );
   }

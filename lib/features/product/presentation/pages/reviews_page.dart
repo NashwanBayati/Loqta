@@ -28,12 +28,14 @@ class _ReviewsPageState extends State<ReviewsPage> {
   List<Review> _reviews = [];
   bool _isLoading = true;
   Review? _userReview;
+  String _tr(String ar, String en) =>
+      Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: CustomAppBar(
-        title: 'Reviews',
+        title: _tr('التقييمات', 'Reviews'),
         actions: [
           Consumer<FirebaseProvider>(
             builder: (context, firebaseProvider, child) {
@@ -78,7 +80,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Your Review',
+                  _tr('تقييمك', 'Your Review'),
                   style: AppTextStyles.titleMedium.copyWith(
                     fontWeight: FontWeight.bold,
                   ),
@@ -116,14 +118,14 @@ class _ReviewsPageState extends State<ReviewsPage> {
             ),
             const SizedBox(height: 24),
             Text(
-              'No reviews yet',
+              _tr('لا توجد تقييمات بعد', 'No reviews yet'),
               style: AppTextStyles.headlineSmall.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Be the first to share your experience with this product!',
+              _tr('كن أول من يشارك تجربته مع هذا المنتج!', 'Be the first to share your experience with this product!'),
               style: AppTextStyles.bodyMedium.copyWith(
                 color: AppColors.textSecondary,
               ),
@@ -137,7 +139,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
                 }
 
                 return CustomButton(
-                  text: 'Write a Review',
+                  text: _tr('اكتب تقييماً', 'Write a Review'),
                   onPressed: () => _showReviewForm(),
                   width: 200,
                 );
@@ -198,14 +200,14 @@ class _ReviewsPageState extends State<ReviewsPage> {
         child: Column(
           children: [
             Text(
-              'No reviews yet',
+              _tr('لا توجد تقييمات بعد', 'No reviews yet'),
               style: AppTextStyles.titleMedium.copyWith(
                 fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              'Be the first to review this product!',
+              _tr('كن أول من يقيّم هذا المنتج!', 'Be the first to review this product!'),
               style: AppTextStyles.bodyMedium.copyWith(
                 color: AppColors.textSecondary,
               ),
@@ -241,7 +243,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
                   ),
                   _buildRatingStars(averageRating),
                   Text(
-                    '${_reviews.length} review${_reviews.length == 1 ? '' : 's'}',
+                    _tr('${_reviews.length} تقييم', '${_reviews.length} review${_reviews.length == 1 ? '' : 's'}'),
                     style: AppTextStyles.bodySmall.copyWith(
                       color: AppColors.textSecondary,
                     ),
@@ -303,13 +305,12 @@ class _ReviewsPageState extends State<ReviewsPage> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete Review'),
-        content: const Text(
-            'Are you sure you want to delete your review? This action cannot be undone.'),
+        title: Text(_tr('حذف التقييم', 'Delete Review')),
+        content: Text(_tr('هل تريد حذف تقييمك؟ لا يمكن التراجع عن هذا الإجراء.', 'Are you sure you want to delete your review? This action cannot be undone.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(_tr('إلغاء', 'Cancel')),
           ),
           TextButton(
             onPressed: () async {
@@ -324,8 +325,8 @@ class _ReviewsPageState extends State<ReviewsPage> {
 
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Review deleted successfully!'),
+                    SnackBar(
+                      content: Text(_tr('تم حذف التقييم', 'Review deleted successfully!')),
                       backgroundColor: AppColors.success,
                     ),
                   );
@@ -336,16 +337,16 @@ class _ReviewsPageState extends State<ReviewsPage> {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Error deleting review: $e'),
+                      content: Text(_tr('تعذر حذف التقييم', 'Could not delete the review')),
                       backgroundColor: AppColors.error,
                     ),
                   );
                 }
               }
             },
-            child: const Text(
-              'Delete',
-              style: TextStyle(color: AppColors.error),
+            child: Text(
+              _tr('حذف', 'Delete'),
+              style: const TextStyle(color: AppColors.error),
             ),
           ),
         ],
@@ -402,7 +403,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error loading reviews: $e'),
+            content: Text(_tr('تعذر تحميل التقييمات', 'Could not load reviews')),
             backgroundColor: AppColors.error,
           ),
         );
@@ -439,7 +440,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
               child: Row(
                 children: [
                   Text(
-                    review != null ? 'Edit Review' : 'Write a Review',
+                    review != null ? _tr('تعديل التقييم', 'Edit Review') : _tr('اكتب تقييماً', 'Write a Review'),
                     style: AppTextStyles.titleMedium.copyWith(
                       fontWeight: FontWeight.bold,
                     ),
@@ -480,15 +481,15 @@ class _ReviewsPageState extends State<ReviewsPage> {
         // Add new review
         final newReview = review.copyWith(
           userId: firebaseProvider.user!.uid,
-          userName: firebaseProvider.user!.displayName ?? 'Anonymous',
+          userName: firebaseProvider.user!.displayName ?? _tr('مستخدم', 'Anonymous'),
           userPhotoUrl: firebaseProvider.user!.photoURL,
         );
         await firebaseProvider.addReview(newReview);
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Review added successfully!'),
+            SnackBar(
+              content: Text(_tr('تم إضافة التقييم', 'Review added successfully!')),
               backgroundColor: AppColors.success,
             ),
           );
@@ -497,15 +498,15 @@ class _ReviewsPageState extends State<ReviewsPage> {
         // Update existing review
         final updatedReview = review.copyWith(
           userId: firebaseProvider.user!.uid,
-          userName: firebaseProvider.user!.displayName ?? 'Anonymous',
+          userName: firebaseProvider.user!.displayName ?? _tr('مستخدم', 'Anonymous'),
           userPhotoUrl: firebaseProvider.user!.photoURL,
         );
         await firebaseProvider.updateReview(review.id, updatedReview);
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Review updated successfully!'),
+            SnackBar(
+              content: Text(_tr('تم تعديل التقييم', 'Review updated successfully!')),
               backgroundColor: AppColors.success,
             ),
           );
@@ -518,7 +519,7 @@ class _ReviewsPageState extends State<ReviewsPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error submitting review: $e'),
+            content: Text(_tr('تعذر حفظ التقييم', 'Could not submit the review')),
             backgroundColor: AppColors.error,
           ),
         );

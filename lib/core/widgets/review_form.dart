@@ -33,6 +33,8 @@ class _ReviewFormState extends State<ReviewForm> {
   
   int _rating = 0;
   bool _isLoading = false;
+  String _tr(String ar, String en) =>
+      Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
 
   @override
   Widget build(BuildContext context) {
@@ -58,7 +60,7 @@ class _ReviewFormState extends State<ReviewForm> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Reviewing: ${widget.productName}',
+                    _tr('تقييم: ${widget.productName}', 'Reviewing: ${widget.productName}'),
                     style: AppTextStyles.bodyMedium.copyWith(
                       fontWeight: FontWeight.w600,
                       color: AppColors.primary,
@@ -72,7 +74,7 @@ class _ReviewFormState extends State<ReviewForm> {
           
           // Rating
           Text(
-            'Rating *',
+            _tr('التقييم *', 'Rating *'),
             style: AppTextStyles.bodyMedium.copyWith(
               fontWeight: FontWeight.w600,
             ),
@@ -84,12 +86,12 @@ class _ReviewFormState extends State<ReviewForm> {
           // Title
           CustomTextField(
             controller: _titleController,
-            label: 'Review Title',
-            hint: 'Give your review a title',
+            label: _tr('عنوان التقييم *', 'Review title *'),
+            hint: _tr('اكتب عنواناً لتقييمك', 'Give your review a title'),
             maxLines: 1,
             validator: (value) {
               if (value == null || value.trim().isEmpty) {
-                return 'Please enter a title for your review';
+                return _tr('أدخل عنوان التقييم', 'Please enter a title for your review');
               }
               return null;
             },
@@ -99,15 +101,15 @@ class _ReviewFormState extends State<ReviewForm> {
           // Comment
           CustomTextField(
             controller: _commentController,
-            label: 'Your Review *',
-            hint: 'Share your experience with this product...',
+            label: _tr('تقييمك *', 'Your Review *'),
+            hint: _tr('شارك تجربتك مع هذا المنتج…', 'Share your experience with this product…'),
             maxLines: 5,
             validator: (value) {
               if (value == null || value.trim().isEmpty) {
-                return 'Please write your review';
+                return _tr('اكتب تقييمك', 'Please write your review');
               }
               if (value.trim().length < 10) {
-                return 'Review must be at least 10 characters long';
+                return _tr('يجب ألا يقل التقييم عن 10 أحرف', 'Review must be at least 10 characters long');
               }
               return null;
             },
@@ -120,7 +122,7 @@ class _ReviewFormState extends State<ReviewForm> {
               if (widget.onCancel != null) ...[
                 Expanded(
                   child: CustomButton(
-                    text: 'Cancel',
+                    text: _tr('إلغاء', 'Cancel'),
                     onPressed: _isLoading ? null : widget.onCancel,
                     type: ButtonType.outline,
                   ),
@@ -129,7 +131,7 @@ class _ReviewFormState extends State<ReviewForm> {
               ],
               Expanded(
                 child: CustomButton(
-                  text: widget.review != null ? 'Update Review' : 'Submit Review',
+                  text: widget.review != null ? _tr('تعديل التقييم', 'Update Review') : _tr('إرسال التقييم', 'Submit Review'),
                   onPressed: _isLoading ? null : _submitReview,
                   isLoading: _isLoading,
                 ),
@@ -187,8 +189,8 @@ class _ReviewFormState extends State<ReviewForm> {
 
     if (_rating == 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a rating'),
+        SnackBar(
+          content: Text(_tr('اختر عدد النجوم', 'Please select a rating')),
           backgroundColor: AppColors.error,
         ),
       );

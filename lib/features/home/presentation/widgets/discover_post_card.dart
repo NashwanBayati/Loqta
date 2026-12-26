@@ -8,11 +8,13 @@ import '../../../../core/models/product.dart';
 import '../../../../core/models/service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
+import 'discover_price_filter.dart';
 
 class DiscoverPostCard extends StatefulWidget {
   final Product? product;
   final Service? service;
   final double? distanceKm;
+  final bool compact;
   final VoidCallback onTap;
   final Future<bool> Function(bool isFavorite) onFavoriteTap;
   final Future<bool> Function(bool isLiked)? onLikeTap;
@@ -22,6 +24,7 @@ class DiscoverPostCard extends StatefulWidget {
     this.product,
     this.service,
     this.distanceKm,
+    this.compact = false,
     required this.onTap,
     required this.onFavoriteTap,
     this.onLikeTap,
@@ -39,6 +42,10 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
   late bool _isFavorite;
   late bool _isLiked;
   late int _likeCount;
+  bool _favoriteBusy = false;
+  bool _likeBusy = false;
+  String get _listingKey => widget.product != null
+      ? "product:${widget.product!.id}" : "service:${widget.service!.id}";
 
   static const String _fallbackImageAsset = 'assets/images/KeinBild.jpeg';
 
@@ -79,10 +86,83 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
   @override
   void didUpdateWidget(covariant DiscoverPostCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _isFavorite =
-        widget.product?.isFavorite ?? widget.service?.isFavorite ?? false;
-    _isLiked = widget.product?.isLiked ?? widget.service?.isLiked ?? false;
-    _likeCount = widget.product?.likeCount ?? widget.service?.likeCount ?? 0;
+    final oldKey = oldWidget.product != null
+        ? 'product:${oldWidget.product!.id}' : 'service:${oldWidget.service!.id}';
+    if (oldKey != _listingKey) {
+      _favoriteBusy = false;
+      _likeBusy = false;
+    }
+    if (!_favoriteBusy) {
+      _isFavorite = widget.product?.isFavorite ?? widget.service?.isFavorite ?? false;
+    }
+    if (!_likeBusy) {
+      _isLiked = widget.product?.isLiked ?? widget.service?.isLiked ?? false;
+      _likeCount = widget.product?.likeCount ?? widget.service?.likeCount ?? 0;
+    }
+  }
+
+  Future<void> _toggleFavorite() async {
+    if (_favoriteBusy) return;
+    final key = _listingKey;
+    final previous = _isFavorite;
+    final desired = !previous;
+    setState(() {
+      _favoriteBusy = true;
+      _isFavorite = desired;
+      widget.product?.isFavorite = desired;
+      widget.service?.isFavorite = desired;
+    });
+    bool success = false;
+    try {
+      success = await widget.onFavoriteTap(desired);
+    } catch (_) {
+      // Revert optimistic state if the caller or transport fails.
+    }
+    if (!mounted || key != _listingKey) return;
+    setState(() {
+      _favoriteBusy = false;
+      if (!success) {
+        _isFavorite = previous;
+        widget.product?.isFavorite = previous;
+        widget.service?.isFavorite = previous;
+      }
+    });
+  }
+
+  Future<void> _toggleLike() async {
+    if (_likeBusy || widget.onLikeTap == null) return;
+    final key = _listingKey;
+    final previous = _isLiked;
+    final previousCount = _likeCount;
+    final initialModelCount = widget.product?.likeCount ?? widget.service?.likeCount ?? 0;
+    final desired = !previous;
+    setState(() {
+      _likeBusy = true;
+      _isLiked = desired;
+      _likeCount = desired ? _likeCount + 1 : (_likeCount > 0 ? _likeCount - 1 : 0);
+      widget.product?.isLiked = desired;
+      widget.service?.isLiked = desired;
+    });
+    bool success = false;
+    try {
+      success = await widget.onLikeTap!(desired);
+    } catch (_) {
+      // Revert optimistic state if the caller or transport fails.
+    }
+    if (!mounted || key != _listingKey) return;
+    setState(() {
+      _likeBusy = false;
+      if (!success) {
+        _isLiked = previous;
+        _likeCount = previousCount;
+        widget.product?.isLiked = previous;
+        widget.service?.isLiked = previous;
+      } else {
+        final latest = widget.product?.likeCount ?? widget.service?.likeCount ?? 0;
+        // A server snapshot/provider cache may have arrived during the request.
+        if (latest != initialModelCount) _likeCount = latest;
+      }
+    });
   }
 
   String _fmtNum(num v) {
@@ -96,6 +176,9 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
     }
     return (neg ? '-' : '') + buf.toString();
   }
+
+  Widget _detailsLayout(Widget details) =>
+      widget.compact ? Expanded(flex: 3, child: details) : details;
 
   @override
   Widget build(BuildContext context) {
@@ -117,11 +200,18 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
             widget.distanceKm! <= 2000)
         ? '$city • ${widget.distanceKm! < 10 ? widget.distanceKm!.toStringAsFixed(1) : _fmtNum(widget.distanceKm!)} ${isArabic ? 'كم' : 'km'}'
         : city;
+    final cost = discoverListingPrice(widget.product ?? widget.service!);
     final priceText = isProduct
-        ? (widget.product!.currency == 'IQD'
-            ? '${_fmtNum(widget.product!.price)} IQD'
-            : '\$${_fmtNum(widget.product!.price)}')
-        : widget.service!.salary;
+        ? (widget.product!.currency.trim().toUpperCase() == 'USD'
+            ? '\$' + formatDiscoverAmount(widget.product!.price)
+            : '${formatDiscoverAmount(widget.product!.price)} ${widget.product!.currency}')
+        : cost != null
+            ? '${formatDiscoverAmount(cost.amount)} ${cost.currency.code}'
+            : widget.service!.salary.trim().isEmpty
+                ? (isArabic ? 'السعر غير محدد' : 'Price not specified')
+                : const ['حسب الاتفاق', 'by agreement'].contains(widget.service!.salary.trim().toLowerCase())
+                    ? (isArabic ? 'حسب الاتفاق' : 'By agreement')
+                    : widget.service!.salary;
     final viewCount =
         isProduct ? widget.product!.viewCount : widget.service!.viewCount;
     final productThumbUrl = isProduct
@@ -164,8 +254,9 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
 
     final boostUntil =
         isProduct ? widget.product!.boostUntil : widget.service!.boostUntil;
+    final expired = widget.product?.isExpiredAt(DateTime.now()) ?? false;
     final isBoostActive =
-        boostUntil != null && boostUntil.isAfter(DateTime.now());
+        !expired && boostUntil != null && boostUntil.isAfter(DateTime.now());
 
     final colors = Theme.of(context).colorScheme;
     return Material(
@@ -180,10 +271,12 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
         borderRadius: BorderRadius.circular(12),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: Column(
+          child: Flex(
+            direction: widget.compact ? Axis.horizontal : Axis.vertical,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
+                flex: widget.compact ? 2 : 1,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -217,28 +310,7 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                 top: 8,
                 end: 8,
                 child: GestureDetector(
-                  onTap: () async {
-                    final previous = _isFavorite;
-                    final next = !_isFavorite;
-                    setState(() {
-                      _isFavorite = next;
-                      if (isProduct) {
-                        widget.product!.isFavorite = next;
-                      } else {
-                        widget.service!.isFavorite = next;
-                      }
-                    });
-                    final ok = await widget.onFavoriteTap(next);
-                    if (!mounted || ok) return;
-                    setState(() {
-                      _isFavorite = previous;
-                      if (isProduct) {
-                        widget.product!.isFavorite = previous;
-                      } else {
-                        widget.service!.isFavorite = previous;
-                      }
-                    });
-                  },
+                  onTap: _favoriteBusy ? null : _toggleFavorite,
                   child: Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
@@ -331,17 +403,20 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(7),
-                    color: isProduct ? colors.surface : const Color(0xFF116C7A),
+                    color: expired ? colors.errorContainer
+                        : isProduct ? colors.surface : const Color(0xFF116C7A),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                     child: Text(
-                      isProduct
-                          ? (listingText.isNotEmpty ? listingText : (isArabic ? 'منتج' : 'Product'))
-                          : (isArabic ? 'خدمة' : 'Service'),
+                      expired ? (isArabic ? 'منتهي' : 'Expired')
+                          : isProduct
+                              ? (listingText.isNotEmpty ? listingText : (isArabic ? 'منتج' : 'Product'))
+                              : (isArabic ? 'خدمة' : 'Service'),
                       maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
-                        color: isProduct ? colors.onSurface : Colors.white),
+                        color: expired ? colors.onErrorContainer
+                            : isProduct ? colors.onSurface : Colors.white),
                     ),
                   ),
                 ),
@@ -349,11 +424,12 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                   ],
                 ),
               ),
-              Padding(
+              _detailsLayout(Padding(
                 padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: widget.compact ? MainAxisAlignment.center : MainAxisAlignment.start,
                     children: [
                       Text(
                         title,
@@ -417,37 +493,7 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                       Row(
                         children: [
                           GestureDetector(
-                            onTap: widget.onLikeTap == null
-                                ? null
-                                : () async {
-                                    final previousLiked = _isLiked;
-                                    final previousCount = _likeCount;
-                                    final next = !_isLiked;
-                                    setState(() {
-                                      _isLiked = next;
-                                      _likeCount = next
-                                          ? _likeCount + 1
-                                          : (_likeCount > 0
-                                              ? _likeCount - 1
-                                              : 0);
-                                      if (isProduct) {
-                                        widget.product!.isLiked = next;
-                                      } else {
-                                        widget.service!.isLiked = next;
-                                      }
-                                    });
-                                    final ok = await widget.onLikeTap!(next);
-                                    if (!mounted || ok) return;
-                                    setState(() {
-                                      _isLiked = previousLiked;
-                                      _likeCount = previousCount;
-                                      if (isProduct) {
-                                        widget.product!.isLiked = previousLiked;
-                                      } else {
-                                        widget.service!.isLiked = previousLiked;
-                                      }
-                                    });
-                                  },
+                            onTap: widget.onLikeTap == null || _likeBusy ? null : _toggleLike,
                             child: Row(
                               children: [
                                 Icon(
@@ -485,7 +531,7 @@ class _DiscoverPostCardState extends State<DiscoverPostCard> {
                       ),
                     ],
                   ),
-              ),
+              )),
             ],
           ),
         ),

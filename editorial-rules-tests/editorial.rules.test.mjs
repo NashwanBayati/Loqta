@@ -43,8 +43,8 @@ test('normal owner, guest, or forged profile cannot editorial-pick',async()=>{
     await assertFails(deleteDoc(ref(client,'product_p')));
   }
   await assertFails(updateDoc(doc(owner,'users/owner'),{isAdmin:true}));
-  // Existing seller-controlled old boost remains separate, unable to grant metadata.
-  await assertSucceeds(updateDoc(doc(owner,'products/p'),{boostUntil:t(12),isBoosted:true}));
+  // Paid promotion is now server-authoritative too, and never grants editorial metadata.
+  await assertFails(updateDoc(doc(owner,'products/p'),{boostUntil:t(12),isBoosted:true}));
   await assertFails(setDoc(ref(owner,'product_p'),valid()));
 });
 test('admin writes strictly validate four fields, type, path and time range',async()=>{

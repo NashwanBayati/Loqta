@@ -14,53 +14,10 @@ import '../models/user.dart';
 import 'auth_service_base.dart';
 
 class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
-  /// Gast-Login mit Name wie "Gast lq12345" und Speicherung in Firestore
+  /// Keep guest browsing local: it does not need an Auth or profile record.
   Future<String> signInAsCustomGuest() async {
-    _setLoading(true);
-    _errorMessage = null;
-    try {
-      // Generiere Gastname
-      final random = Random();
-      final guestId = 'lq${10000 + random.nextInt(90000)}';
-      final guestName = 'Gast $guestId';
-
-      // Firebase anonymous sign-in (für Messaging/Storage)
-      UserCredential? credential;
-      try {
-        credential = await _auth.signInAnonymously();
-      } catch (e) {
-        // Fallback: kein Firebase, nur lokal
-      }
-
-      // AppUser anlegen
-      final appUser = AppUser(
-        userId: credential?.user?.uid ?? guestId,
-        name: guestName,
-        authProvider: 'guest',
-        createdAt: DateTime.now(),
-      );
-      _appUser = appUser;
-      _firebaseUser = credential?.user;
-      _isGuestSession = true;
-      notifyListeners();
-
-      // In Firestore speichern (damit Gastname später änderbar ist)
-      try {
-        await _firestore
-            .collection('users')
-            .doc(appUser.userId)
-            .set(appUser.toFirestore(), SetOptions(merge: true));
-      } catch (e) {
-        // Ignorieren, falls offline
-      }
-
-      _setLoading(false);
-      return guestName;
-    } catch (e) {
-      _setLoading(false);
-      _errorMessage = 'Fehler bei Gast-Anmeldung: $e';
-      return 'Gast';
-    }
+    await signInAnonymously();
+    return _appUser?.name ?? 'Guest';
   }
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -103,11 +60,8 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
   }
 
   EnhancedAuthService() {
-    // Disable reCAPTCHA for native apps to avoid CONFIGURATION_NOT_FOUND errors
-    _auth.setSettings(
-      appVerificationDisabledForTesting: true,
-    );
-
+    // Use Firebase's production app verification, including reCAPTCHA where
+    // required. Never disable verification in production.
     _auth.authStateChanges().listen((User? user) {
       _firebaseUser = user;
       if (user != null) {
@@ -137,14 +91,6 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
       name: 'زائر',
       authProvider: 'guest',
       createdAt: DateTime.now(),
-      homeGovernorate1: 'بغداد',
-      homeArea1: null,
-      homeAddress1Lat: 33.3152,
-      homeAddress1Lng: 44.3661,
-      homeGovernorate2: 'بغداد',
-      homeArea2: null,
-      homeAddress2Lat: 33.3806,
-      homeAddress2Lng: 44.3403,
     );
   }
 
@@ -193,25 +139,31 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
     }
   }
 
-  /// Save or update user in Firestore
+  /// The users collection is private to the owner and administrators.
+  /// Only profile fields may be written here; wallet, rating and role fields
+  /// are managed by trusted server operations.
   Future<void> _saveUserToFirestore(AppUser user) async {
-    try {
-      print(
-          '[AUTH] _saveUserToFirestore: Setting _appUser to ${user.name} (${user.userId})');
-      _appUser = user; // Set immediately so isAuthenticated works
-      notifyListeners();
+    _appUser = user;
+    notifyListeners();
+    final authenticated = _auth.currentUser;
+    if (authenticated == null || authenticated.isAnonymous ||
+        authenticated.uid != user.userId) return;
 
-      // Try to save to Firestore but don't fail auth if network is down
-      await _firestore
-          .collection('users')
-          .doc(user.userId)
-          .set(user.toFirestore(), SetOptions(merge: true));
-      print('[AUTH] Successfully saved to Firestore');
-    } catch (e) {
-      debugPrint('Firestore save error: $e');
-      // User is authenticated locally even if Firestore fails
-      // This allows offline-first functionality
-    }
+    final document = _firestore.collection('users').doc(user.userId);
+    final data = user.toFirestore()
+      ..remove('coins')
+      ..remove('referralCode')
+      ..remove('referredBy')
+      ..remove('isAdmin');
+    await _firestore.runTransaction((transaction) async {
+      final current = await transaction.get(document);
+      if (current.exists) {
+        data.remove('createdAt');
+        transaction.set(document, data, SetOptions(merge: true));
+      } else {
+        transaction.set(document, {...data, 'isAdmin': false});
+      }
+    });
   }
 
   Future<void> _saveAuthenticatedUserToFirestore(AppUser user) async {
@@ -234,8 +186,11 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
 
       await _saveUserToFirestore(mergedUser);
     } catch (e) {
-      debugPrint('Authenticated Firestore save error: $e');
-      await _saveUserToFirestore(user);
+      debugPrint('Authenticated Firestore profile unavailable: $e');
+      // Keep login usable if profile synchronization failed. Do not retry
+      // with incomplete data that could overwrite an existing profile.
+      _appUser ??= user;
+      notifyListeners();
     }
   }
 
@@ -416,95 +371,18 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
     return null;
   }
 
+  /// Compatibility entry for earlier screens. Phone/password lookup cannot
+  /// verify ownership safely; phone OTP is separate and not enabled in the UI.
   Future<UserCredential?> signInWithEmailOrPhone({
     required String identifier,
     required String password,
   }) async {
-    _setLoading(true);
-    _errorMessage = null;
-
-    try {
-      if (identifier.trim().isEmpty || password.isEmpty) {
-        throw Exception('البريد الإلكتروني أو رقم الهاتف وكلمة المرور مطلوبة');
-      }
-
-      String loginEmail = identifier.trim();
-
-      if (!_isEmail(loginEmail)) {
-        final String? resolvedEmail = await _resolveEmailFromPhone(loginEmail);
-        if (resolvedEmail == null) {
-          throw Exception(
-              'لا يوجد حساب مرتبط بهذا الرقم أو الحساب غير مربوط ببريد إلكتروني');
-        }
-        loginEmail = resolvedEmail;
-      }
-
-      final UserCredential credential = await _auth.signInWithEmailAndPassword(
-        email: loginEmail,
-        password: password,
-      );
-      return credential;
-    } on FirebaseAuthException catch (e) {
-      _errorMessage = _handleAuthException(e);
-    } catch (e) {
-      final message = e.toString();
-      _errorMessage = message.startsWith('Exception: ')
-          ? message.replaceFirst('Exception: ', '')
-          : message;
-    } finally {
-      _setLoading(false);
+    if (!identifier.trim().contains('@')) {
+      _errorMessage = 'Phone sign-in requires verified SMS and is not enabled. Use email or Google.';
+      notifyListeners();
+      return null;
     }
-
-    return null;
-  }
-
-  bool _isEmail(String value) {
-    return value.contains('@');
-  }
-
-  String _normalizePhone(String raw) {
-    final cleaned = raw
-        .replaceAll(' ', '')
-        .replaceAll('-', '')
-        .replaceAll('(', '')
-        .replaceAll(')', '');
-
-    if (cleaned.startsWith('00')) {
-      return '+${cleaned.substring(2)}';
-    }
-
-    return cleaned;
-  }
-
-  Future<String?> _resolveEmailFromPhone(String phoneInput) async {
-    final normalized = _normalizePhone(phoneInput);
-    final candidates = <String>{normalized};
-
-    if (!normalized.startsWith('+')) {
-      candidates.add('+$normalized');
-    }
-
-    if (normalized.startsWith('0')) {
-      candidates.add('+964${normalized.substring(1)}');
-    }
-
-    for (final phone in candidates) {
-      final snapshot = await _firestore
-          .collection('users')
-          .where('phoneNumber', isEqualTo: phone)
-          .limit(1)
-          .get();
-
-      if (snapshot.docs.isNotEmpty) {
-        final data = snapshot.docs.first.data();
-        final email = (data['email'] as String?)?.trim();
-        if (email != null && email.isNotEmpty) {
-          return email;
-        }
-      }
-    }
-
-    return null;
+    return signInWithEmail(email: identifier.trim(), password: password);
   }
 
   /// 3. Google Sign-In
@@ -849,12 +727,6 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
         name: guestName,
         authProvider: 'guest',
         createdAt: DateTime.now(),
-        homeGovernorate1: 'بغداد',
-        homeAddress1Lat: 33.3152,
-        homeAddress1Lng: 44.3661,
-        homeGovernorate2: 'بغداد',
-        homeAddress2Lat: 33.3806,
-        homeAddress2Lng: 44.3403,
       );
 
       // Set local state immediately
@@ -863,8 +735,6 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
       _isGuestSession = true;
       notifyListeners();
 
-      // Try to save to Firestore in background (non-blocking)
-      _saveUserToFirestore(appUser).ignore();
 
       // Return a dummy UserCredential-like response
       // Wait to ensure state propagation
@@ -881,25 +751,15 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
     return null;
   }
 
-  /// Reset Password
+  /// Firebase sends a reset link, not an in-app verification code.
+  /// Avoid revealing whether a given email is registered.
   @override
   Future<void> resetPassword(String email) async {
-    _setLoading(true);
-    _errorMessage = null;
-
     try {
-      if (email.isEmpty) {
-        throw Exception('البريد الإلكتروني مطلوب');
-      }
-
-      await _auth.sendPasswordResetEmail(email: email);
-      _errorMessage = null;
-    } on FirebaseAuthException catch (e) {
-      _errorMessage = _handleAuthException(e);
-    } catch (e) {
-      _errorMessage = 'خطأ في إرسال بريد إعادة تعيين كلمة المرور';
-    } finally {
-      _setLoading(false);
+      await _auth.sendPasswordResetEmail(email: email.trim());
+    } on FirebaseAuthException catch (error) {
+      if (error.code == 'user-not-found') return;
+      rethrow;
     }
   }
 
@@ -939,70 +799,16 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
   // ============== SIMPLE LOCAL AUTHENTICATION ==============
   // No Firebase Auth! Just username + password stored locally
 
-  /// Create guest with name only - auto-generates 6-digit numeric username
-  /// Ultra-simple: just name → instant app entry
-  /// Now with Firebase Anonymous Auth for Storage uploads!
+  /// Legacy named guest entry remains local-only.
   Future<void> createGuestWithName(String name) async {
-    _setLoading(true);
-    _errorMessage = null;
-
-    try {
-      if (name.trim().isEmpty) {
-        throw Exception('الرجاء إدخال الاسم');
-      }
-
-      if (name.length < 2) {
-        throw Exception('الاسم قصير جداً');
-      }
-
-      // Sign in to Firebase ANONYMOUSLY first (enables Storage uploads)
-      print('[AUTH] Signing in to Firebase anonymously...');
-      try {
-        final credential = await _auth.signInAnonymously();
-        print(
-            '[AUTH] Firebase anonymous sign-in successful: ${credential.user?.uid}');
-      } catch (e) {
-        print(
-            '[AUTH] Firebase anonymous sign-in error (continuing offline): $e');
-        // Continue anyway - user can work locally
-      }
-
-      // Generate 6-digit username
-      final userId = _generateUsername();
-      print('[AUTH] Generated userId: $userId');
-
-      // Create AppUser with just name - no password needed for guest
-      final appUser = AppUser(
-        userId: userId,
-        name: name.trim(),
-        authProvider: 'local',
-        createdAt: DateTime.now(),
-      );
-
-      // Set user IMMEDIATELY - offline first
-      _appUser = appUser;
+    if (name.trim().length < 2) {
+      _errorMessage = 'الرجاء إدخال اسم صالح';
       notifyListeners();
-      print('[AUTH] User created locally: ${appUser.name} (${appUser.userId})');
-
-      // Try to save to Firestore but don't fail if network is down
-      try {
-        await _firestore
-            .collection('users')
-            .doc(userId)
-            .set(appUser.toFirestore(), SetOptions(merge: true));
-        print('[AUTH] Successfully saved to Firestore');
-      } catch (e) {
-        debugPrint('[AUTH] Firestore save error (will continue offline): $e');
-        // Continue anyway - user is already set locally
-      }
-
       return;
-    } catch (e) {
-      print('[AUTH] Error in createGuestWithName: $e');
-      _errorMessage = e.toString().replaceFirst('Exception: ', '');
-    } finally {
-      _setLoading(false);
     }
+    await signInAnonymously();
+    _appUser = _appUser?.copyWith(name: name.trim());
+    notifyListeners();
   }
 
   /// Simple sign up: Name + Password → generates 6-digit username
@@ -1138,25 +944,27 @@ class EnhancedAuthService extends ChangeNotifier implements AuthServiceBase {
 
   Future<void> _syncFcmToken(String userId) async {
     final fcmToken = await FirebaseMessaging.instance.getToken();
-    if (fcmToken == null || userId.isEmpty) return;
+    if (fcmToken == null || userId.isEmpty ||
+        _auth.currentUser?.uid != userId || _auth.currentUser?.isAnonymous == true) return;
 
-    await _firestore.collection('users').doc(userId).set({
+    await _firestore.collection('users').doc(userId).update({
       'fcmToken': fcmToken,
       'fcmTokenUpdatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    });
   }
 
   void _listenForFcmTokenRefresh(String userId) {
     _fcmTokenRefreshSubscription?.cancel();
     _fcmTokenRefreshSubscription =
         FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
-      if (userId.isEmpty || newToken.isEmpty) return;
+      if (userId.isEmpty || newToken.isEmpty ||
+          _auth.currentUser?.uid != userId || _auth.currentUser?.isAnonymous == true) return;
 
       try {
-        await _firestore.collection('users').doc(userId).set({
+        await _firestore.collection('users').doc(userId).update({
           'fcmToken': newToken,
           'fcmTokenUpdatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        });
       } catch (e) {
         debugPrint('FCM token refresh sync error: $e');
       }

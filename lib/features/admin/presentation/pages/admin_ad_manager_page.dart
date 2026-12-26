@@ -8,6 +8,9 @@ import 'package:image_picker/image_picker.dart';
 import '../../../../core/models/admin_ad.dart';
 import '../../../../core/theme/app_text_styles.dart';
 
+String _adText(BuildContext context, String ar, String en) =>
+    Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
+
 class AdminAdManagerPage extends StatelessWidget {
   const AdminAdManagerPage({super.key});
 
@@ -15,11 +18,11 @@ class AdminAdManagerPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('إدارة الإعلانات / Werbung verwalten'),
+        title: Text(_adText(context, 'إدارة الإعلانات', 'Manage ads')),
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
-            tooltip: 'Neue Werbung',
+            tooltip: _adText(context, 'إعلان جديد', 'New ad'),
             onPressed: () => _openForm(context, null),
           ),
         ],
@@ -33,6 +36,9 @@ class AdminAdManagerPage extends StatelessWidget {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
+          if (snapshot.hasError) {
+            return Center(child: Text(_adText(context, 'تعذر تحميل الإعلانات', 'Could not load ads')));
+          }
           if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
             return Center(
               child: Column(
@@ -41,14 +47,14 @@ class AdminAdManagerPage extends StatelessWidget {
                   const Icon(Icons.campaign_outlined,
                       size: 64, color: Colors.grey),
                   const SizedBox(height: 12),
-                  Text('Noch keine Werbung',
+                  Text(_adText(context, 'لا توجد إعلانات بعد', 'No ads yet'),
                       style: AppTextStyles.bodyMedium
                           .copyWith(color: Colors.grey)),
                   const SizedBox(height: 16),
                   ElevatedButton.icon(
                     onPressed: () => _openForm(context, null),
                     icon: const Icon(Icons.add),
-                    label: const Text('Erste Werbung erstellen'),
+                    label: Text(_adText(context, 'إنشاء أول إعلان', 'Create first ad')),
                   ),
                 ],
               ),
@@ -83,7 +89,7 @@ class AdminAdManagerPage extends StatelessWidget {
                       style: AppTextStyles.bodyLarge
                           .copyWith(fontWeight: FontWeight.w600)),
                   subtitle: Text(
-                    ad.active ? 'Aktiv ✓' : 'Inaktiv',
+                    ad.active ? _adText(context, 'نشط ✓', 'Active ✓') : _adText(context, 'غير نشط', 'Inactive'),
                     style: AppTextStyles.bodySmall.copyWith(
                       color: ad.active ? Colors.green : Colors.red,
                     ),
@@ -139,12 +145,12 @@ class AdminAdManagerPage extends StatelessWidget {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Löschen?'),
-        content: Text('„${ad.title}" wirklich löschen?'),
+        title: Text(_adText(context, 'حذف الإعلان؟', 'Delete ad?')),
+        content: Text(_adText(context, 'هل تريد حذف الإعلان «${ad.title}»؟', 'Delete the ad “${ad.title}”?')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Abbrechen'),
+            child: Text(_adText(context, 'إلغاء', 'Cancel')),
           ),
           TextButton(
             onPressed: () async {
@@ -162,7 +168,7 @@ class AdminAdManagerPage extends StatelessWidget {
                 } catch (_) {}
               }
             },
-            child: const Text('Löschen', style: TextStyle(color: Colors.red)),
+            child: Text(_adText(context, 'حذف', 'Delete'), style: const TextStyle(color: Colors.red)),
           ),
         ],
       ),
@@ -233,7 +239,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
       if (bytes.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Bild konnte nicht gelesen werden')),
+            SnackBar(content: Text(_adText(context, 'تعذرت قراءة الصورة', 'Could not read the image'))),
           );
         }
         return;
@@ -243,7 +249,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
       if (mounted) {
         final kb = (bytes.lengthInBytes / 1024).toStringAsFixed(0);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Bild komprimiert: ${kb}KB')),
+          SnackBar(content: Text(_adText(context, 'حجم الصورة بعد الضغط: ${kb} كيلوبايت', 'Compressed image: ${kb} KB'))),
         );
       }
     }
@@ -288,7 +294,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
 
   Future<String?> _uploadImage(Uint8List bytes) async {
     final ref = FirebaseStorage.instance.ref().child(
-        'product_images/admin_ads/${DateTime.now().millisecondsSinceEpoch}.jpg');
+        'admin_ads/${DateTime.now().millisecondsSinceEpoch}.jpg');
     await ref.putData(
       bytes,
       SettableMetadata(contentType: 'image/jpeg'),
@@ -300,7 +306,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
     if (!_formKey.currentState!.validate()) return;
     if (_chatUserId.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Bitte Chat-User auswählen')),
+        SnackBar(content: Text(_adText(context, 'اختر مستلم المحادثة', 'Choose a chat recipient'))),
       );
       return;
     }
@@ -310,17 +316,11 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
       if (_newImageBytes != null) {
         final uploadedUrl = await _uploadImage(_newImageBytes!) ?? '';
         if (uploadedUrl.isEmpty) {
-          throw Exception('Bild-Upload fehlgeschlagen');
+          throw Exception(_adText(context, 'تعذر رفع الصورة', 'Image upload failed'));
         }
 
-        // Delete old image only after new upload succeeded.
-        if (_existingImageUrl != null && _existingImageUrl!.isNotEmpty) {
-          try {
-            await FirebaseStorage.instance
-                .refFromURL(_existingImageUrl!)
-                .delete();
-          } catch (_) {}
-        }
+        // Keep the previous image until a separately reviewed cleanup;
+        // a failed Firestore save must not remove the currently published image.
         imageUrl = uploadedUrl;
       }
 
@@ -366,7 +366,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
       setState(() => _saving = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Fehler: $e')),
+          SnackBar(content: Text(_adText(context, 'تعذر الحفظ. تحقق من الاتصال والصلاحيات.', 'Could not save. Check the connection and permissions.'))),
         );
       }
     }
@@ -395,7 +395,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
     final isNew = widget.existing == null;
     return Scaffold(
       appBar: AppBar(
-        title: Text(isNew ? 'Neue Werbung' : 'Werbung bearbeiten'),
+        title: Text(isNew ? _adText(context, 'إعلان جديد', 'New ad') : _adText(context, 'تعديل الإعلان', 'Edit ad')),
         actions: [
           if (_saving)
             const Padding(
@@ -409,8 +409,8 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
           else
             TextButton(
               onPressed: _save,
-              child: const Text('Speichern',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
+              child: Text(_adText(context, 'حفظ', 'Save'),
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
         ],
       ),
@@ -436,14 +436,14 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
                         : Container(
                             height: 160,
                             color: Colors.grey[200],
-                            child: const Column(
+                            child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Icon(Icons.add_photo_alternate_outlined,
+                                const Icon(Icons.add_photo_alternate_outlined,
                                     size: 48, color: Colors.grey),
-                                SizedBox(height: 8),
-                                Text('Bild auswählen',
-                                    style: TextStyle(color: Colors.grey)),
+                                const SizedBox(height: 8),
+                                Text(_adText(context, 'اختر صورة الإعلان', 'Choose ad image'),
+                                    style: const TextStyle(color: Colors.grey)),
                               ],
                             ),
                           ),
@@ -453,20 +453,20 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
 
             TextFormField(
               controller: _titleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Titel / العنوان *',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: _adText(context, 'العنوان *', 'Title *'),
+                border: const OutlineInputBorder(),
               ),
               validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Pflichtfeld' : null,
+                  (v == null || v.trim().isEmpty) ? _adText(context, 'هذا الحقل مطلوب', 'Required field') : null,
             ),
             const SizedBox(height: 12),
 
             TextFormField(
               controller: _subtitleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Untertitel / وصف مختصر',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: _adText(context, 'وصف مختصر', 'Subtitle'),
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
@@ -474,11 +474,11 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
             TextFormField(
               controller: _phoneCtrl,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Telefon / هاتف',
+              decoration: InputDecoration(
+                labelText: _adText(context, 'الهاتف', 'Phone'),
                 hintText: '+964...',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.phone),
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.phone),
               ),
             ),
             const SizedBox(height: 12),
@@ -495,18 +495,18 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
               ),
               title: Text(
                 _chatUserId.isEmpty
-                    ? 'Kein Chat-Empfänger gewählt'
-                    : 'Schreib an: $_chatUserName',
+                    ? _adText(context, 'لم يُحدد مستلم المحادثة', 'No chat recipient selected')
+                    : _adText(context, 'راسل: $_chatUserName', 'Message: $_chatUserName'),
                 style: AppTextStyles.bodyLarge,
               ),
               subtitle: Text(
-                _chatUserId.isEmpty ? 'Bitte User auswählen' : _chatUserId,
+                _chatUserId.isEmpty ? _adText(context, 'اختر المستخدم', 'Choose a user') : _chatUserId,
                 style: AppTextStyles.bodySmall,
               ),
               trailing: OutlinedButton.icon(
                 onPressed: _pickChatUser,
                 icon: const Icon(Icons.person_search_outlined, size: 18),
-                label: const Text('User wählen'),
+                label: Text(_adText(context, 'اختيار المستخدم', 'Choose user')),
               ),
             ),
             const SizedBox(height: 12),
@@ -514,16 +514,16 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
             TextFormField(
               controller: _detailCtrl,
               maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'Details / التفاصيل',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: _adText(context, 'التفاصيل', 'Details'),
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
 
             SwitchListTile(
-              title: const Text('Aktiv / نشط'),
-              subtitle: const Text('Werbung im Discover anzeigen'),
+              title: Text(_adText(context, 'نشط', 'Active')),
+              subtitle: Text(_adText(context, 'عرض الإعلان في اكتشف', 'Display ad in Discover')),
               value: _active,
               onChanged: (v) => setState(() => _active = v),
             ),
@@ -573,10 +573,10 @@ class _UserPickerSheetState extends State<_UserPickerSheet> {
                 controller: _searchCtrl,
                 onChanged: (v) =>
                     setState(() => _search = v.trim().toLowerCase()),
-                decoration: const InputDecoration(
-                  hintText: 'User suchen (Name oder ID)',
-                  prefixIcon: Icon(Icons.search),
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  hintText: _adText(context, 'ابحث بالاسم أو المعرّف', 'Search by name or ID'),
+                  prefixIcon: const Icon(Icons.search),
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ),
@@ -587,6 +587,9 @@ class _UserPickerSheetState extends State<_UserPickerSheet> {
                     .limit(200)
                     .snapshots(),
                 builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return Center(child: Text(_adText(context, 'تعذر تحميل المستخدمين', 'Could not load users')));
+                  }
                   if (!snapshot.hasData) {
                     return const Center(child: CircularProgressIndicator());
                   }
@@ -601,7 +604,7 @@ class _UserPickerSheetState extends State<_UserPickerSheet> {
                   }).toList();
 
                   if (docs.isEmpty) {
-                    return const Center(child: Text('Keine Nutzer gefunden'));
+                    return Center(child: Text(_adText(context, 'لم يتم العثور على مستخدمين', 'No matching users')));
                   }
 
                   return ListView.separated(
@@ -611,7 +614,7 @@ class _UserPickerSheetState extends State<_UserPickerSheet> {
                       final doc = docs[index];
                       final data = doc.data();
                       final userId = (data['userId'] ?? doc.id).toString();
-                      final name = (data['name'] ?? 'User').toString();
+                      final name = (data['name'] ?? _adText(context, 'مستخدم', 'User')).toString();
                       final avatar = (data['profileImageUrl'] ?? '').toString();
 
                       return ListTile(

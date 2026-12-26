@@ -76,14 +76,20 @@ class SupportChatService {
   /// inside the Firestore transaction; an offline cached recipient is never used.
   Future<bool> isAvailable() async {
     final user = _requireUser();
-    final config = await _config.get(const GetOptions(source: Source.server));
+    DocumentSnapshot<Map<String, dynamic>> config;
+    try {
+      config = await _config.get(const GetOptions(source: Source.server));
+    } on FirebaseException catch (error) {
+      // A stale/deactivated receiver is denied by the server configuration
+      // read rule. Show support unavailable without reading another profile.
+      if (error.code == 'permission-denied') return false;
+      rethrow;
+    }
     final value = config.data()?['admin_uid'];
     if (!_isValidUid(value) || value == user.uid) return false;
-    final recipient = await _firestore
-        .collection('users')
-        .doc(value as String)
-        .get(const GetOptions(source: Source.server));
-    return recipient.data()?['isAdmin'] == true;
+    // The configuration is admin-managed; the write rules re-check the
+    // recipient role atomically when the support chat is created.
+    return true;
   }
 
   Future<String?> configuredReceiver() async {
@@ -200,11 +206,8 @@ class SupportChatService {
         throw const SupportUnavailable();
       }
       final adminUid = adminValue as String;
-      final admin = await transaction.get(
-        _firestore.collection('users').doc(adminUid),
-      );
-      if (admin.data()?['isAdmin'] != true) throw const SupportUnavailable();
-
+      // A regular requester must not read the recipient's private account.
+      // Firestore's validSupportChat enforces the current admin role server-side.
       final senderProfile = await transaction.get(
         _firestore.collection('users').doc(user.uid),
       );

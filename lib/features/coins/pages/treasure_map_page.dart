@@ -53,8 +53,7 @@ class _Progress {
   const _Progress(this.coins, this.claimed, this.done, this.detail,
       this.completedDayKeys, this.completionBonusAwarded);
   WeeklyStayPlanState get weeklyPlan {
-    final today = DateTime.now();
-    final key = '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    final key = coinDayKey(DateTime.now());
     return WeeklyStayPlanState(completedDays: math.min(7, completedDayKeys.length),
       claimedToday: completedDayKeys.contains(key), completionBonusAwarded: completionBonusAwarded);
   }
@@ -189,65 +188,35 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
     if (_claimingId != null || widget.weeklyClaiming || _weeklyReloading || _isRefreshing || _progress == null) return;
     final before = _progress!;
     if (before.claimed.contains(station.id) || before.done[station.id] != true) return;
-    // تحديث متفائل فوري مع تأكيد النجاح فقط بعد اكتمال المعاملة.
-    // يمنع الزر إعادة الاستلام أثناء الطلب.
-    // منع التكرار يبقى خادمياً بـclaimedStations في CoinService.
     final revision = ++_revision;
-    final optimistic = _Progress(
-      before.coins + station.coins,
-      {...before.claimed, station.id},
-      before.done,
-      before.detail, before.completedDayKeys, before.completionBonusAwarded,
-    );
-    setState(() {
-      _claimingId = station.id;
-      _progress = optimistic;
-      _future = Future.value(optimistic);
-    });
-    // الكتابة بالخلفية؛ الواجهة لا تنتظرها.
-    var ok = false;
+    setState(() => _claimingId = station.id);
+    bool ok = false;
     try {
-      ok = await context
-          .read<CoinService>()
+      ok = await context.read<CoinService>()
           .claimTreasureStation(widget.userId, station.id, station.coins);
-    } catch (_) {
-      ok = false;
-    }
+    } catch (_) {}
     if (!mounted) return;
     setState(() => _claimingId = null);
     if (!ok) {
-      // فشلت الكتابة فعلياً: أرجع الحالة المتفائلة وأعلم المستخدم.
-      // (إن كانت المحطة مستلمة خادمياً أصلاً ترجع الخدمة true، فلا إرجاع.)
-      setState(() {
-        final p = _progress ?? optimistic;
-        _progress = _Progress(
-          p.coins - station.coins,
-          {...p.claimed}..remove(station.id),
-          p.done,
-          p.detail, p.completedDayKeys, p.completionBonusAwarded,
-        );
-        _future = Future.value(_progress);
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content:
-              Text('تعذر الاستلام الآن، تحقق من الاتصال وجرّب مجدداً'),
-        ),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('تعذر الاستلام الآن، تحقق من الاتصال وإكمال المهمة',
+            'Unable to claim now. Check your connection and task progress.')),
+      ));
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(_tr('تم استلام مكافأة المحطة', 'Station reward claimed')),
-      backgroundColor: _kTeal,
-    ));
-    // مزامنة صامتة بالخلفية دون حجب الواجهة أو إعادة تحميل الصفحة
-    _load().then((fresh) {
-      if (!mounted || _claimingId != null || _weeklyReloading || revision != _revision) return;
-      setState(() {
-        _progress = fresh;
-        _future = Future.value(fresh);
-      });
-    }).catchError((_) {});
+    // Refresh from Firestore after the server confirmation. Never infer balance
+    // locally: another device may have claimed this station already.
+    try {
+      final fresh = await _load();
+      if (!mounted || revision != _revision) return;
+      setState(() { _progress = fresh; _future = Future.value(fresh); });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_tr('تم استلام مكافأة المحطة', 'Station reward claimed')),
+        backgroundColor: _kTeal,
+      ));
+    } catch (_) {
+      if (mounted) await _refresh();
+    }
   }
 
   IslandStationView _view(_Station station, _Progress progress) =>

@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter/services.dart';
 
 import '../../../../core/models/product.dart';
+import '../../../../core/constants/iraq_governorates.dart';
+import '../../../../core/services/listing_links.dart';
+import '../../../../core/widgets/listing_share_sheet.dart';
 import '../../../../core/providers/firebase_provider.dart';
-import '../../../../core/services/product_cleanup_service.dart';
+import '../../../../core/services/post_engagement_service.dart';
+import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/services/product_service.dart';
 import '../../../product/widgets/expiring_products_notification.dart';
-import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../home/presentation/widgets/discover_post_card.dart';
@@ -48,7 +51,7 @@ class _MyProductsPageState extends State<MyProductsPage> {
 
         if (snapshot.hasError) {
           return Center(
-            child: Text('Error: ${snapshot.error}'),
+            child: Text(_tr('تعذر تحميل منتجاتك', 'Could not load your products')),
           );
         }
 
@@ -93,17 +96,10 @@ class _MyProductsPageState extends State<MyProductsPage> {
             .map((doc) => Product.fromJson({...doc.data(), 'id': doc.id}))
             .toList();
 
-        // Trigger check for expiring products
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            context.read<ProductCleanupService>().checkExpiringProducts(userId);
-          }
-        });
-
         return CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: ExpiringProductsNotification(sellerId: userId),
+              child: ExpiringProductsNotification(sellerId: userId, products: products),
             ),
             SliverPadding(
               padding: const EdgeInsets.all(12),
@@ -111,6 +107,8 @@ class _MyProductsPageState extends State<MyProductsPage> {
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
                     final product = products[index];
+            product.isFavorite = product.savedBy.contains(userId);
+            product.isLiked = product.likedBy.contains(userId);
                     return GestureDetector(
                       onLongPress: () => _showProductQuickActions(product),
                       child: DiscoverPostCard(
@@ -124,10 +122,8 @@ class _MyProductsPageState extends State<MyProductsPage> {
                             ),
                           );
                         },
-                        onLikeTap: (isLiked) async => true,
-                        onFavoriteTap: (isFavorite) async {
-                          return true;
-                        },
+                        onLikeTap: (desired) => _setEngagement(product.id, desired, true),
+                        onFavoriteTap: (desired) => _setEngagement(product.id, desired, false),
                       ),
                     );
                   },
@@ -145,6 +141,26 @@ class _MyProductsPageState extends State<MyProductsPage> {
         );
       },
     );
+  }
+
+  Future<bool> _setEngagement(String id, bool desired, bool like) async {
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest || auth.user?.isAnonymous == true) return false;
+    try {
+      final engagement = PostEngagementService();
+      final result = like
+          ? await engagement.setLiked(EngagementListingKind.product, id, desired)
+          : await engagement.setSaved(EngagementListingKind.product, id, desired);
+      if (!mounted || context.read<EnhancedAuthService>().user?.uid != uid) return false;
+      context.read<ProductService?>()?.applyEngagementResult(id, uid, result, updateLike: like, updateSave: !like);
+      return (like ? result.liked : result.saved) == desired;
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        like ? _tr('تعذر حفظ الإعجاب', 'Failed to save like')
+             : _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))));
+      return false;
+    }
   }
 
   void _showProductQuickActions(Product product) {
@@ -174,15 +190,16 @@ class _MyProductsPageState extends State<MyProductsPage> {
               ),
               ListTile(
                 leading: const Icon(Icons.share_outlined),
-                title: Text(_tr('نسخ رابط المشاركة', 'Copy share link')),
-                onTap: () async {
-                  final link = 'nbamarkt://product/${product.id}';
-                  await Clipboard.setData(ClipboardData(text: link));
-                  if (!mounted) return;
+                title: Text(_tr('مشاركة الإعلان', 'Share listing')),
+                onTap: () {
                   Navigator.pop(context);
-                  ScaffoldMessenger.of(this.context).showSnackBar(
-                    SnackBar(
-                        content: Text(_tr('تم نسخ الرابط', 'Link copied'))),
+                  final link = product.isInStock &&
+                      (product.expiresAt == null || product.expiresAt!.isAfter(DateTime.now()))
+                      ? ListingLink.fromCollection('products', product.id) : null;
+                  ListingShareSheet.show(
+                    this.context, link: link, title: product.name,
+                    price: productSharePrice(product.price, product.currency, arabic: _isArabic),
+                    city: localizedIraqCity(product.city, arabic: _isArabic),
                   );
                 },
               ),

@@ -1,6 +1,9 @@
+import 'dart:math';
+import 'dart:async';
+import '../../../moderation/data/moderation_service.dart';
+import '../../../moderation/presentation/moderation_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../../constants/chat_constants.dart';
 import '../../services/chat_service.dart';
 import '../widgets/message_bubble.dart';
 import '../../models/chat_message.dart';
@@ -21,6 +24,7 @@ import '../widgets/chat_list_item.dart';
 import '../../../../l10n/app_localizations.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import '../../../../core/services/image_compression_service.dart';
 import '../../../product/presentation/pages/product_details_page.dart';
 import '../../../services/presentation/pages/service_details_page.dart';
 
@@ -60,10 +64,16 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   bool get _arabic => Localizations.localeOf(context).languageCode == 'ar';
   String _tr(String ar, String en) => _arabic ? ar : en;
   bool _sharing = false;
+  StreamSubscription<bool>? _blockSubscription;
+  bool _ownBlocked = false;
+  bool _blockReady = false;
+  bool get _chatAllowed => widget.supportCategory != null ||
+      (widget.otherUserId != null && _blockReady && !_ownBlocked);
   SavedWhatsAppContact? _savedWhatsApp;
   WhatsAppNumber? _sessionWhatsApp;
   SavedLocations _savedLocations = const SavedLocations();
   late final Future<String?> _listingSubtitle;
+  Stream<DocumentSnapshot<Map<String, dynamic>>>? _productListingStream, _serviceListingStream;
 
   bool get _isSameSignedInUser {
     final current = FirebaseAuth.instance.currentUser;
@@ -217,35 +227,42 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('المنشور غير موجود حالياً')),
+        SnackBar(content: Text(_tr('المنشور غير موجود حالياً', 'Listing is unavailable.'))),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر فتح المنشور: $e')),
+        SnackBar(content: Text(_tr('تعذر فتح المنشور.', 'Could not open listing.'))),
       );
     }
   }
 
-  String _formatDeletionNotice(Timestamp? deleteAfter) {
-    if (deleteAfter == null) {
-      return 'تم حذف هذا المنشور وسيتم حذف المحادثة قريباً.';
+  Widget _listingContext() {
+    // Support and conversations without a listing never show a deletion notice.
+    if (_productListingStream == null || _serviceListingStream == null) {
+      return _linkedListingCard(false);
     }
-
-    final remaining = deleteAfter.toDate().difference(DateTime.now());
-    if (remaining.isNegative) {
-      return 'تمت جدولة حذف هذه المحادثة وسيتم حذفها قريباً.';
-    }
-
-    final days = remaining.inDays;
-    if (days <= 0) {
-      return 'تم حذف هذا المنشور وسيتم حذف المحادثة خلال اليوم.';
-    }
-
-    return 'تم حذف هذا المنشور. سيتم حذف المحادثة خلال $days ${days == 1 ? 'يوم' : 'أيام'}.';
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _productListingStream,
+      builder: (_, product) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: _serviceListingStream,
+        builder: (_, service) {
+          // A cached miss or a network/permission error does not prove deletion.
+          final p = product.data;
+          final s = service.data;
+          final unavailable = p != null && s != null &&
+              !p.metadata.isFromCache && !s.metadata.isFromCache &&
+              !p.exists && !s.exists;
+          return Column(children: [
+            _linkedListingCard(unavailable),
+            if (unavailable) _buildDeletedListingBanner(),
+          ]);
+        },
+      ),
+    );
   }
 
-  Widget _buildDeletedListingBanner(Timestamp? deleteAfter) {
+  Widget _buildDeletedListingBanner() {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
@@ -265,7 +282,8 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              _formatDeletionNotice(deleteAfter),
+              _tr('هذا المنشور غير متاح حالياً. رسائلك تبقى محفوظة.',
+                'This listing is no longer available. Your messages remain saved.'),
               style: Theme.of(context).textTheme.bodyMedium,
             ),
           ),
@@ -279,23 +297,31 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
     try {
       if (!_isSameSignedInUser) return;
       final pickedFile =
-          await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
+          await picker.pickImage(source: ImageSource.gallery, imageQuality: 80,
+              maxWidth: 1600, maxHeight: 1600);
       if (pickedFile != null && mounted && _isSameSignedInUser) {
-        // Bild in Firebase Storage hochladen
-        final fileName = DateTime.now().millisecondsSinceEpoch.toString() +
-            '_' +
-            pickedFile.name;
-        final storageRef =
-            FirebaseStorage.instance.ref().child('chat_images/$fileName');
-        final uploadTask =
-            await storageRef.putData(await pickedFile.readAsBytes());
-        final downloadUrl = await storageRef.getDownloadURL();
+        // A bearer download URL bypasses Storage access rules. Persist only
+        // an immutable, authenticated chat-scoped reference.
+        final random = Random.secure();
+        final nonce = List.generate(16, (_) => random.nextInt(256)
+            .toRadixString(16).padLeft(2, '0')).join();
+        final prepared = await ImageCompressionService.prepareForUpload(
+          pickedFile.path, tempTag: 'chat_image');
+        if (prepared.bytes.length > 10 * 1024 * 1024 ||
+            !mounted || !_isSameSignedInUser) {
+          throw StateError('Image or session unavailable.');
+        }
+        final storagePath = 'chat_images/${widget.chatId}/${widget.currentUserId}/$nonce';
+        final storageRef = FirebaseStorage.instance.ref().child(storagePath);
+        await storageRef.putData(
+          prepared.bytes, SettableMetadata(contentType: prepared.contentType));
+        if (!mounted || !_isSameSignedInUser) return;
         await _chatService.sendImageMessage(
           chatId: widget.chatId,
           senderId: widget.currentUserId,
           senderName: widget.currentUserName,
           senderAvatar: widget.currentUserAvatar,
-          imagePaths: [downloadUrl],
+          imagePaths: [storagePath],
         );
         _notice(_tr('تم إرسال الصورة!', 'Photo sent.'));
       }
@@ -305,7 +331,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   }
 
   Future<void> _shareWhatsApp() async {
-    if (_sharing || !_isSameSignedInUser) return;
+    if (_sharing || !_isSameSignedInUser || !_chatAllowed) return;
     setState(() => _sharing = true);
     try {
       final store = WhatsAppContactStore(widget.currentUserId);
@@ -356,7 +382,26 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   void initState() {
     super.initState();
     _chatService = ChatService();
+    final other = widget.otherUserId;
+    if (widget.supportCategory != null) {
+      _blockReady = true;
+    } else if (other != null && _isSameSignedInUser && ModerationService.validId(other)) {
+      _blockSubscription = ModerationService().watchOwnBlock(widget.currentUserId, other).listen(
+        (blocked) {
+          if (mounted) setState(() { _ownBlocked = blocked; _blockReady = true; });
+        },
+        onError: (_) {
+          if (mounted) setState(() => _blockReady = false);
+        });
+    }
     _listingSubtitle = _loadListingSubtitle();
+    final listingId = widget.productId?.trim();
+    if (widget.supportCategory == null && listingId != null && listingId.isNotEmpty) {
+      _productListingStream = FirebaseFirestore.instance.collection('products')
+          .doc(listingId).snapshots(includeMetadataChanges: true);
+      _serviceListingStream = FirebaseFirestore.instance.collection('services')
+          .doc(listingId).snapshots(includeMetadataChanges: true);
+    }
     _loadWhatsApp();
     _loadSavedLocations();
     _messagesStream = _chatService.getChatMessages(widget.chatId);
@@ -383,6 +428,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
     if (ChatPresenceService.activeChatId == widget.chatId) {
       ChatPresenceService.setActiveChat(null);
     }
+    _blockSubscription?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -390,7 +436,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
 
   void _sendMessage() async {
     final text = _messageController.text.trim();
-    if (text.isEmpty || _sending || !_isSameSignedInUser) return;
+    if (text.isEmpty || _sending || !_isSameSignedInUser || !_chatAllowed) return;
     setState(() => _sending = true);
     try {
       await _chatService.sendMessage(
@@ -419,7 +465,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   }
 
   Future<void> _sendLocation(ChatShareLocation source) async {
-    if (_sharing || !_isSameSignedInUser) return;
+    if (_sharing || !_isSameSignedInUser || !_chatAllowed) return;
     setState(() => _sharing = true);
     try {
       double? lat, lng;
@@ -503,22 +549,15 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection(ChatConstants.chatsCollection)
-          .doc(widget.chatId)
-          .snapshots(),
-      builder: (context, chatSnapshot) {
-        final chatData = chatSnapshot.data?.data() ?? <String, dynamic>{};
-        final linkedListingDeleted =
-            chatData[ChatConstants.linkedListingDeleted] as bool? ?? false;
-        final deleteAfter = chatData[ChatConstants.chatDeleteAfter] is Timestamp
-            ? chatData[ChatConstants.chatDeleteAfter] as Timestamp
-            : null;
-
-        return Scaffold(
+    return Scaffold(
           appBar: AppBar(
             centerTitle: false,
+            actions: [
+              if (widget.supportCategory == null && widget.otherUserId != null &&
+                  ModerationService.validId(widget.otherUserId!))
+                ModerationActionsButton(targetType: ReportTarget.user,
+                  targetId: widget.otherUserId!, targetUserId: widget.otherUserId, targetUserName: widget.otherUserName),
+            ],
             title: Row(children: [
               ClipOval(child: SizedBox(width: 36, height: 36,
                 child: _listingImage(widget.otherUserAvatar))),
@@ -529,8 +568,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
           ),
           body: Column(
             children: [
-              _linkedListingCard(linkedListingDeleted),
-              if (linkedListingDeleted) _buildDeletedListingBanner(deleteAfter),
+              _listingContext(),
               Expanded(
                 child: StreamBuilder<List<ChatMessage>>(
                   stream: _messagesStream,
@@ -578,7 +616,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                           l10n?.noMessagesYet ??
                               (isArabic
                                   ? 'هنا ستظهر الرسائل.'
-                                  : 'Hier erscheinen die Nachrichten.'),
+                                  : 'Messages will appear here.'),
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                       );
@@ -608,6 +646,13 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                   },
                 ),
               ),
+              if (!_chatAllowed)
+                Padding(padding: const EdgeInsets.all(14), child: Text(
+                  _ownBlocked
+                    ? _tr('المستخدم محظور. يمكنك إلغاء الحظر من القائمة.', 'User blocked. You can unblock from the menu.')
+                    : _tr('التحقق من إمكانية المراسلة…', 'Checking messaging availability…'),
+                  textAlign: TextAlign.center)),
+              if (_chatAllowed)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
                 child: Consumer<EnhancedAuthService>(builder: (_, auth, __) {
@@ -626,6 +671,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                   );
                 }),
               ),
+              if (_chatAllowed)
               SafeArea(top: false, child: Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
                 child: Row(children: [
@@ -650,7 +696,5 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
             ],
           ),
         );
-      },
-    );
   }
 }

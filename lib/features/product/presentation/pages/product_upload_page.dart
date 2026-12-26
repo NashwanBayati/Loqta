@@ -10,7 +10,6 @@ import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../../core/services/saved_location_store.dart';
 import '../../../../core/utils/public_listing_location.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/coin_service.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/publish_wizard.dart';
 import '../widgets/product_publish_validation.dart';
@@ -379,12 +378,7 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
         // A failure in either post-success task must not create another listing.
         setState(() => _committed = true);
         try { await productService.fetchProducts(); } catch (_) { /* refresh can retry elsewhere */ }
-        if (mounted && authService.user?.uid == userId) {
-          try {
-            final productId = DateTime.now().millisecondsSinceEpoch.toString();
-            await context.read<CoinService>().awardPostProduct(userId, productId);
-          } catch (_) { /* listing was already posted */ }
-        }
+        // The authoritative onCreate trigger grants the genuine listing reward.
         if (!mounted) return;
         _notify(_tr('تم رفع المنتج بنجاح!', 'Product posted successfully!'));
         Navigator.pop(context);

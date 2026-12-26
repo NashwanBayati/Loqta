@@ -11,7 +11,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() &&
+      return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous' &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
     }
 
@@ -27,13 +27,80 @@ service cloud.firestore {
       );
     }
 
+    function initialSocialCounters(data) {
+      return data.get('followerCount', 0) == 0 &&
+        data.get('followingCount', 0) == 0 &&
+        data.get('sellerRatingAvg', 0) == 0 &&
+        data.get('sellerRatingCount', 0) == 0;
+    }
+
+    function socialCountersUnchanged(before, after) {
+      return !after.diff(before).affectedKeys().hasAny([
+        'followerCount', 'followingCount', 'sellerRatingAvg', 'sellerRatingCount'
+      ]);
+    }
+
+    // Wallet amounts, reward tracking and paid promotions are authoritative
+    // server fields. Even a client with admin role cannot mutate them directly.
+    function walletFields() {
+      return ['coins', 'referralCode', 'referredBy', 'treasureMap',
+        'weeklyStayPlan', 'weeklyPresence', 'dailyLoginDayKey', 'dailySpinDayKey',
+        'dailyBoostDayKey', 'dailyBoostCount', 'listingRewardDayKey',
+        'listingRewardDayCount', 'referralRewardDayKey', 'referralRewardDayCount'];
+    }
+    function initialWallet(data) {
+      return data.get('coins', 0) == 0 &&
+        data.get('referralCode', null) == null &&
+        data.get('referredBy', null) == null &&
+        !data.keys().hasAny(['treasureMap', 'weeklyStayPlan', 'weeklyPresence',
+          'dailyLoginDayKey', 'dailySpinDayKey', 'dailyBoostDayKey',
+          'dailyBoostCount', 'listingRewardDayKey', 'listingRewardDayCount',
+          'referralRewardDayKey', 'referralRewardDayCount']);
+    }
+    function walletUnchanged(before, after) {
+      return !after.diff(before).affectedKeys().hasAny(walletFields());
+    }
+    function initialPromotion(data) {
+      return data.get('isBoosted', false) == false &&
+        data.get('boostUntil', null) == null &&
+        !data.keys().hasAny(['isHighlighted', 'highlightUntil', 'isPremium', 'premiumUntil']);
+    }
+    function promotionUnchanged(before, after) {
+      return !after.diff(before).affectedKeys().hasAny(['isBoosted', 'boostUntil',
+        'isHighlighted', 'highlightUntil', 'isPremium', 'premiumUntil']);
+    }
+    function validInitialProductExpiry(data) {
+      return data.expiresAt is timestamp && data.expiresAt > request.time &&
+        data.expiresAt <= request.time + duration.value(181, 'd');
+    }
+    function expiryUnchanged(before, after) {
+      return !after.diff(before).affectedKeys().hasAny(['expiresAt']);
+    }
+
+
+    function deletionStateUnchanged(before, after) {
+      return !after.diff(before).affectedKeys().hasAny([
+        'accountDeletionPending','accountDeletionRequestedAt','accountDeleteAfter'
+      ]);
+    }
+
     match /users/{userId} {
-      // Any signed-in user can read profiles (needed for chat, product display, etc.)
-      allow read: if isSignedIn() || isAdmin();
-      allow create: if isOwnUser(userId) &&
-        (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false);
-      allow update: if isAdmin() ||
-        (isOwnUser(userId) && request.resource.data.isAdmin == resource.data.isAdmin);
+      // Only the owner and an authorized administrator can read private account data.
+      allow get: if isOwnUser(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwnUser(userId) && request.auth.token.firebase.sign_in_provider != 'anonymous' &&
+        (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false) &&
+        request.resource.data.get('userId', userId) == userId &&
+        initialSocialCounters(request.resource.data) && initialWallet(request.resource.data) &&
+        !request.resource.data.keys().hasAny(['accountDeletionPending','accountDeletionRequestedAt','accountDeleteAfter']);
+      allow update: if walletUnchanged(resource.data, request.resource.data) &&
+        socialCountersUnchanged(resource.data, request.resource.data) &&
+        deletionStateUnchanged(resource.data, request.resource.data) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId']) ||
+         request.resource.data.get('userId', userId) == userId) &&
+        (isAdmin() || (isOwnUser(userId) && request.auth.token.firebase.sign_in_provider != 'anonymous' &&
+          request.resource.data.get('isAdmin', false) == resource.data.get('isAdmin', false)));
+
       allow delete: if isAdmin();
 
       // An explicitly saved WhatsApp contact must not enter the readable user profile.
@@ -75,48 +142,163 @@ service cloud.firestore {
           request.resource.data.updatedAt == request.time;
       }
 
-      match /notifications/{notificationId} {
-        allow read, write: if isOwnUser(userId);
+      // Existing social records are written only by trusted engagement operations.
+      match /followers/{viewerUid} {
+        allow get: if isOwnUser(viewerUid) || isOwnUser(userId) || isAdmin();
+        allow list: if isOwnUser(userId) || isAdmin();
+        allow write: if false;
       }
+      match /seller_ratings/{viewerUid} {
+        allow get: if isOwnUser(viewerUid) || isOwnUser(userId) || isAdmin();
+        allow list: if isOwnUser(userId) || isAdmin();
+        allow write: if false;
+      }
+      match /following/{sellerUid} {
+        allow read: if isOwnUser(userId) || isAdmin();
+        allow write: if false;
+      }
+
+      // Block state is private to the blocking account. Rules may inspect the
+      // reverse relation to protect both directions of ordinary conversations.
+      match /blocked_users/{blockedUid} {
+        allow get, list: if moderationSignedIn() && request.auth.uid == userId;
+        allow create, update: if moderationSignedIn() && request.auth.uid == userId &&
+          blockedUid != userId && validModerationId(blockedUid) &&
+          request.resource.data.keys().hasOnly(['createdAt', 'displayName']) &&
+          request.resource.data.createdAt == request.time &&
+          request.resource.data.get('displayName','') is string &&
+          request.resource.data.get('displayName','').size() <= 120;
+        allow delete: if moderationSignedIn() && request.auth.uid == userId;
+      }
+
+      // Archiving is a personal inbox preference; it cannot erase shared history.
+      match /archived_chats/{chatId} {
+        allow read: if moderationSignedIn() && request.auth.uid == userId;
+        allow create, update: if moderationSignedIn() && request.auth.uid == userId &&
+          isChatParticipant(get(/databases/$(database)/documents/chats/$(chatId)).data) &&
+          request.resource.data.keys().hasOnly(['archivedAt']) &&
+          request.resource.data.archivedAt == request.time;
+        allow delete: if moderationSignedIn() && request.auth.uid == userId;
+      }
+
+      match /notifications/{notificationId} {
+        // Other-account and financial notifications are created only by
+        // trusted functions. The recipient may acknowledge or remove them.
+        allow read, delete: if isOwnUser(userId);
+        allow create: if false;
+        allow update: if isOwnUser(userId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
+          request.resource.data.isRead is bool;
+      }
+
+      match /engagement_views/{listingKey} {
+        // Private server-only anti-repeat-view ledger.
+        allow read, write: if false;
+      }
+    }
+
+    // Server-maintained public display fields only. No listing or account
+    // enumeration, no client writes and no role/contact/location fields.
+    match /public_profiles/{userId} {
+      allow get: if true;
+      allow list, write: if false;
     }
 
     match /coin_transactions/{txId} {
       allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow create: if false;
       allow update, delete: if false;
     }
 
-    function isExpiredProduct() {
+    function realSignedIn() {
       return isSignedIn() &&
-        resource.data.expiresAt is timestamp &&
-        resource.data.expiresAt < request.time;
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function initialEngagement(data) {
+      return data.get('likedBy', []) == [] &&
+        data.get('savedBy', []) == [] &&
+        data.get('likeCount', 0) == 0 &&
+        data.get('viewCount', 0) == 0 &&
+        data.get('engagementScore', 0) == 0 &&
+        data.get('hasNewLikesForSeller', false) == false &&
+        data.get('isFavorite', false) == false &&
+        data.get('isLiked', false) == false &&
+        data.get('rating', 0) == 0 &&
+        data.get('reviewCount', 0) == 0 &&
+        data.get('relevanceScore', 50) == 50 &&
+        data.get('freshnessScore', 0) == 0 &&
+        data.get('qualityScore', 0) == 0 &&
+        data.get('ratingScore', 0) == 0 &&
+        data.get('discoverScore', 0) == 0;
+    }
+
+    function engagementUnchanged(before, after) {
+      return !after.diff(before).affectedKeys().hasAny([
+        'likedBy', 'savedBy', 'likeCount', 'viewCount',
+        'hasNewLikesForSeller', 'isFavorite', 'isLiked',
+        'engagementScore', 'discoverScore', 'rating', 'reviewCount',
+        'relevanceScore', 'freshnessScore', 'qualityScore', 'ratingScore'
+      ]);
     }
 
     match /products/{productId} {
       allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.sellerId == request.auth.uid;
-      allow update: if (isSignedIn() && resource.data.sellerId == request.auth.uid) || isAdmin();
-      allow delete: if (isSignedIn() && resource.data.sellerId == request.auth.uid) || isAdmin() || isExpiredProduct();
+      allow create: if realSignedIn() &&
+        request.resource.data.sellerId == request.auth.uid &&
+        initialEngagement(request.resource.data) &&
+        initialPromotion(request.resource.data) && validInitialProductExpiry(request.resource.data);
+      allow update: if realSignedIn() &&
+        (resource.data.sellerId == request.auth.uid || isAdmin()) &&
+        request.resource.data.sellerId == resource.data.sellerId &&
+        request.resource.data.get('ownerId', null) == resource.data.get('ownerId', null) &&
+        engagementUnchanged(resource.data, request.resource.data) &&
+        promotionUnchanged(resource.data, request.resource.data) &&
+        expiryUnchanged(resource.data, request.resource.data);
+      // Expiration alone never authorizes an unrelated user to delete a post.
+      allow delete: if realSignedIn() &&
+        (resource.data.sellerId == request.auth.uid || isAdmin());
+    }
+
+    function archiveProductOwner(productId) {
+      return get(/databases/$(database)/documents/products/$(productId)).data.sellerId;
     }
 
     match /deleted_products/{productId} {
       allow read: if isAdmin();
-      allow create: if isSignedIn();
+      allow create: if realSignedIn() &&
+        exists(/databases/$(database)/documents/products/$(productId)) &&
+        request.resource.data.ownerId == archiveProductOwner(productId) &&
+        (archiveProductOwner(productId) == request.auth.uid || isAdmin());
       allow update, delete: if isAdmin();
     }
 
     match /public_products/{productId} {
       allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.ownerId is string;
-      allow update, delete: if isSignedIn() &&
-        resource.data.ownerId is string &&
-        request.resource.data.ownerId == resource.data.ownerId;
+      // Only the actual seller may create the compatibility copy.
+      allow create: if realSignedIn() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        exists(/databases/$(database)/documents/products/$(productId)) &&
+        archiveProductOwner(productId) == request.auth.uid;
+      allow update: if realSignedIn() &&
+        resource.data.ownerId == request.auth.uid &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        exists(/databases/$(database)/documents/products/$(productId)) &&
+        archiveProductOwner(productId) == request.auth.uid;
+      allow delete: if realSignedIn() && resource.data.ownerId == request.auth.uid;
     }
 
     match /services/{serviceId} {
       allow read: if true;
-      allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if isServiceOwner() || isAdmin();
+      allow create: if realSignedIn() &&
+        request.resource.data.ownerId == request.auth.uid &&
+        initialEngagement(request.resource.data) && initialPromotion(request.resource.data);
+      allow update: if realSignedIn() && (isServiceOwner() || isAdmin()) &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        engagementUnchanged(resource.data, request.resource.data) &&
+        promotionUnchanged(resource.data, request.resource.data) &&
+        expiryUnchanged(resource.data, request.resource.data);
+      allow delete: if realSignedIn() && (isServiceOwner() || isAdmin());
     }
 
     // Editorial metadata is separate from seller-controlled paid boosts.
@@ -186,7 +368,12 @@ service cloud.firestore {
     }
 
     match /support_config/contact {
-      allow get: if supportSignedIn();
+      // Resolve the recipient's current admin status inside the rules. A
+      // requester never needs to retrieve the administrator's private profile.
+      allow get: if supportSignedIn() &&
+        (resource == null || isAdmin() ||
+          (resource.data.admin_uid is string &&
+            get(/databases/$(database)/documents/users/$(resource.data.admin_uid)).data.isAdmin == true));
       allow list: if false;
       allow create: if supportSignedIn() && isAdmin() &&
         validSupportConfig(request.resource.data);
@@ -202,9 +389,14 @@ service cloud.firestore {
         'support_receiver_uid', 'support_requester_uid'];
     }
 
+    function listingRetentionFields() {
+      return ['linked_listing_deleted', 'chat_delete_after', 'chat_delete_scheduled_at'];
+    }
+
     function regularChat(chatId, data) {
       return !chatId.matches('^support_.*') &&
-        !data.keys().hasAny(supportFields());
+        !data.keys().hasAny(supportFields()) &&
+        !data.keys().hasAny(listingRetentionFields());
     }
 
     function validFirstSupportMessage(chatId, senderUid, message) {
@@ -274,6 +466,87 @@ service cloud.firestore {
         );
     }
 
+    function moderationSignedIn() {
+      return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function validModerationId(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,128}$');
+    }
+
+    function validChatPair(data) {
+      let a = data.get('participant_id_1', '');
+      let b = data.get('participant_id_2', '');
+      return validModerationId(a) && validModerationId(b) && a != b &&
+        data.get('participant_ids', [a,b]).size() == 2 &&
+        data.get('participant_ids', [a,b]).hasAll([a,b]);
+    }
+
+    function chatNotBlocked(data) {
+      let a = data.get('participant_id_1', '');
+      let b = data.get('participant_id_2', '');
+      return data.get('chat_type', '') == 'support' ||
+        (validChatPair(data) &&
+          !exists(/databases/$(database)/documents/users/$(a)/blocked_users/$(b)) &&
+          !exists(/databases/$(database)/documents/users/$(b)/blocked_users/$(a)));
+    }
+
+    function validUserReport(reportId, data) {
+      return data.keys().hasAll(['reporterUid', 'targetType', 'targetId',
+        'reason', 'details', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['reporterUid', 'targetType', 'targetId',
+        'reason', 'details', 'status', 'createdAt']) &&
+        data.reporterUid == request.auth.uid &&
+        validModerationId(data.targetId) &&
+        reportId == request.auth.uid + '_' + data.targetType + '_' + data.targetId &&
+        data.reason in ['scam', 'prohibited', 'harassment', 'misleading', 'other'] &&
+        data.details is string && data.details.size() <= 1000 &&
+        data.status == 'pending' && data.createdAt == request.time &&
+        ((data.targetType == 'product' &&
+          exists(/databases/$(database)/documents/products/$(data.targetId)) &&
+          get(/databases/$(database)/documents/products/$(data.targetId)).data.get('sellerId','') != request.auth.uid) ||
+         (data.targetType == 'service' &&
+          exists(/databases/$(database)/documents/services/$(data.targetId)) &&
+          get(/databases/$(database)/documents/services/$(data.targetId)).data.get('ownerId','') != request.auth.uid) ||
+         (data.targetType == 'user' && data.targetId != request.auth.uid &&
+          exists(/databases/$(database)/documents/users/$(data.targetId))));
+    }
+
+    match /moderation_reports/{reportId} {
+      // Only a signed-in non-anonymous reporter may create their own report;
+      // existing reports are immutable except audited moderation outcomes.
+      allow create: if moderationSignedIn() && validUserReport(reportId, request.resource.data);
+      allow get, list: if moderationSignedIn() && isAdmin();
+      allow update: if moderationSignedIn() && isAdmin() &&
+        resource.data.status == 'pending' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'outcome', 'reviewedBy', 'reviewedAt']) &&
+        request.resource.data.status == 'reviewed' &&
+        request.resource.data.outcome in ['resolved', 'dismissed'] &&
+        request.resource.data.reviewedBy == request.auth.uid &&
+        request.resource.data.reviewedAt == request.time;
+      allow delete: if false;
+    }
+
+    function validNewChatImagePath(path, chatId) {
+      return path is string && chatId.matches('^[A-Za-z0-9_-]{1,384}$') &&
+        validModerationId(request.auth.uid) &&
+        path.matches('^chat_images/' + chatId + '/' + request.auth.uid + '/[a-f0-9]{32}$');
+    }
+
+    function validNewChatImages(data, chatId) {
+      let paths = data.get('image_paths', []);
+      return data.get('is_image', false) == false
+        ? paths is list && paths.size() == 0
+        : data.get('is_image', false) == true && paths is list &&
+          paths.size() >= 1 && paths.size() <= 5 &&
+          validNewChatImagePath(paths[0], chatId) &&
+          (paths.size() < 2 || validNewChatImagePath(paths[1], chatId)) &&
+          (paths.size() < 3 || validNewChatImagePath(paths[2], chatId)) &&
+          (paths.size() < 4 || validNewChatImagePath(paths[3], chatId)) &&
+          (paths.size() < 5 || validNewChatImagePath(paths[4], chatId));
+    }
+
     match /chats/{chatId} {
       // Existing per-user queries (arrayContains, participant_id_1 / _2) are
       // supported. Collection-wide list access would disclose support subjects.
@@ -282,20 +555,30 @@ service cloud.firestore {
 
       allow create: if (
         regularChat(chatId, request.resource.data) &&
-        isChatParticipant(request.resource.data)
+        moderationSignedIn() && isChatParticipant(request.resource.data) &&
+        validChatPair(request.resource.data) && chatNotBlocked(request.resource.data)
       ) || validSupportChat(chatId, request.resource.data);
 
       allow update: if isChatParticipant(resource.data) &&
         membershipUnchanged(resource.data, request.resource.data) &&
+        (chatNotBlocked(resource.data) ||
+          // Marking existing messages as read is still safe after a block.
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['unread_count']) &&
+            request.resource.data.unread_count.diff(resource.data.get('unread_count', {}))
+              .affectedKeys().hasOnly([request.auth.uid]) &&
+            request.resource.data.unread_count[request.auth.uid] == 0)) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(supportFields()) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(listingRetentionFields()) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'product_id', 'product_title', 'product_image_url']) &&
         (
           resource.data.get('chat_type', '') != 'support' ||
           !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-            'product_id', 'product_title', 'product_image_url',
             'participant_name_2', 'participant_avatar_2'
           ])
         );
-      allow delete: if isChatParticipant(resource.data);
+      // Only trusted backend retention/account-deletion jobs may remove shared history.
+      allow delete: if false;
 
       match /messages/{messageId} {
         allow read: if isChatParticipant(
@@ -303,11 +586,12 @@ service cloud.firestore {
         );
         allow create: if isSignedIn() &&
           request.resource.data.sender_id == request.auth.uid &&
+          validNewChatImages(request.resource.data, chatId) &&
           (
             (exists(/databases/$(database)/documents/chats/$(chatId)) &&
               isChatParticipant(
                 get(/databases/$(database)/documents/chats/$(chatId)).data
-              )) ||
+              ) && chatNotBlocked(get(/databases/$(database)/documents/chats/$(chatId)).data)) ||
             (
               messageId == 'initial' && chatId.matches('^support_[A-Za-z0-9]{20}$') &&
               supportSignedIn() &&

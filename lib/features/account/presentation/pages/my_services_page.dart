@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 import 'dart:io';
-import 'package:flutter/services.dart';
 
 import '../../../../core/models/service.dart';
+import '../../../../core/constants/iraq_governorates.dart';
+import '../../../../core/services/listing_links.dart';
+import '../../../../core/widgets/listing_share_sheet.dart';
 import '../../../../core/providers/firebase_provider.dart';
+import '../../../../core/services/post_engagement_service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../../core/services/service_service.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -114,6 +117,8 @@ class _MyServicesPageState extends State<MyServicesPage> {
           itemCount: services.length,
           itemBuilder: (context, index) {
             final service = services[index];
+            service.isFavorite = service.savedBy.contains(userId);
+            service.isLiked = service.likedBy.contains(userId);
             return GestureDetector(
               onLongPress: () => _showServiceQuickActions(service),
               child: DiscoverPostCard(
@@ -129,16 +134,34 @@ class _MyServicesPageState extends State<MyServicesPage> {
                     ),
                   );
                 },
-                onLikeTap: (isLiked) async => true,
-                onFavoriteTap: (isFavorite) async {
-                  return true;
-                },
+                onLikeTap: (desired) => _setEngagement(service.id, desired, true),
+                        onFavoriteTap: (desired) => _setEngagement(service.id, desired, false),
               ),
             );
           },
         );
       },
     );
+  }
+
+  Future<bool> _setEngagement(String id, bool desired, bool like) async {
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest || auth.user?.isAnonymous == true) return false;
+    try {
+      final engagement = PostEngagementService();
+      final result = like
+          ? await engagement.setLiked(EngagementListingKind.service, id, desired)
+          : await engagement.setSaved(EngagementListingKind.service, id, desired);
+      if (!mounted || context.read<EnhancedAuthService>().user?.uid != uid) return false;
+
+      return (like ? result.liked : result.saved) == desired;
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        like ? _tr('تعذر حفظ الإعجاب', 'Failed to save like')
+             : _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))));
+      return false;
+    }
   }
 
   void _showServiceQuickActions(Service service) {
@@ -169,14 +192,15 @@ class _MyServicesPageState extends State<MyServicesPage> {
             ),
             ListTile(
               leading: const Icon(Icons.share_outlined),
-              title: Text(_tr('نسخ رابط المشاركة', 'Copy share link')),
-              onTap: () async {
-                final link = 'nbamarkt://service/${service.id}';
-                await Clipboard.setData(ClipboardData(text: link));
-                if (!mounted) return;
+              title: Text(_tr('مشاركة الإعلان', 'Share listing')),
+              onTap: () {
                 Navigator.pop(context);
-                ScaffoldMessenger.of(this.context).showSnackBar(
-                  SnackBar(content: Text(_tr('تم نسخ الرابط', 'Link copied'))),
+                ListingShareSheet.show(
+                  this.context,
+                  link: ListingLink.fromCollection('services', service.id),
+                  title: service.title,
+                  price: serviceSharePrice(service.salary, arabic: _isArabic),
+                  city: localizedIraqCity(service.city, arabic: _isArabic),
                 );
               },
             ),

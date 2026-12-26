@@ -1,3 +1,4 @@
+import '../../../moderation/presentation/blocked_users_page.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -13,12 +14,6 @@ import '../../../../core/widgets/custom_app_bar.dart';
 import '../../../../core/widgets/language_switcher.dart';
 import '../../../../core/widgets/theme_switcher.dart';
 import '../../../../l10n/app_localizations.dart';
-import '../../../help/presentation/pages/help_center_page.dart';
-import '../../../orders/presentation/pages/orders_page.dart';
-import '../../../payment/presentation/pages/payment_methods_page.dart';
-import '../../../test/presentation/pages/firebase_test_page.dart';
-import '../../../chat/presentation/pages/chat_migration_page.dart';
-import '../../../wishlist/presentation/pages/wishlist_page.dart';
 import '../../../support/presentation/pages/contact_admin_page.dart';
 import '../widgets/account_contact_links.dart';
 import '../widgets/account_settings_action_tile.dart';
@@ -172,7 +167,9 @@ class _AccountPageState extends State<AccountPage> {
           onPressed: () => _showSettingsModal(context),
         ),
       ]),
-      body: ListView(
+      body: auth.isGuest || auth.user == null
+        ? _buildGuestAccount(context)
+        : ListView(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
         children: [
           _buildProfileSection(context, l10n),
@@ -262,12 +259,6 @@ class _AccountPageState extends State<AccountPage> {
               onTap: () => _openPage(const ContactAdminPage(), privateSetting: true),
             ),
           ),
-          const SizedBox(height: 6),
-          TextButton.icon(
-            onPressed: () => _showSettingsModal(context),
-            icon: const Icon(Icons.settings_outlined),
-            label: Text(l10n.settings),
-          ),
           const SizedBox(height: 10),
           const Divider(height: 1),
           const SizedBox(height: 12),
@@ -287,6 +278,31 @@ class _AccountPageState extends State<AccountPage> {
       ),
     );
   }
+
+  Widget _buildGuestAccount(BuildContext context) => ListView(
+    padding: const EdgeInsets.all(24),
+    children: [
+      const SizedBox(height: 24),
+      Icon(Icons.person_outline, size: 78, color: Theme.of(context).colorScheme.primary),
+      const SizedBox(height: 18),
+      Text(_tr('أهلاً بك في لُگطة', 'Welcome to LOQTA'),
+        textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      Text(_tr('سجّل الدخول حتى تنشر الإعلانات وتحفظ المفضلة وتراسل البائعين، وتدير مواقعك ومكافآتك.',
+        'Sign in to post listings, save favorites, message sellers, and manage your locations and rewards.'),
+        textAlign: TextAlign.center),
+      const SizedBox(height: 22),
+      FilledButton.icon(key: const ValueKey('account-guest-sign-in'),
+        icon: const Icon(Icons.login),
+        onPressed: () => Navigator.pushNamed(context, '/auth'),
+        label: Text(_tr('تسجيل الدخول / إنشاء حساب', 'Sign in / create account'))),
+      const SizedBox(height: 28),
+      const Center(child: AccountContactLinks()),
+      const SizedBox(height: 8),
+      Center(child: Text('© ${DateTime.now().year} VIT · ${_tr('جميع الحقوق محفوظة', 'All rights reserved')}',
+        style: Theme.of(context).textTheme.bodySmall, textAlign: TextAlign.center)),
+    ],
+  );
 
   Widget _buildDivider() {
     return const Divider(
@@ -324,108 +340,6 @@ class _AccountPageState extends State<AccountPage> {
             style: AppTextStyles.labelSmall.copyWith(
               fontWeight: FontWeight.w700,
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLogoutButton(BuildContext context, AppLocalizations l10n) {
-    return SizedBox(
-      width: double.infinity,
-      child: OutlinedButton(
-        onPressed: () {
-          _showLogoutDialog(context, l10n);
-        },
-        style: OutlinedButton.styleFrom(
-          side: const BorderSide(color: AppColors.error),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-          ),
-          padding: const EdgeInsets.symmetric(vertical: 16),
-        ),
-        child: Text(
-          l10n.logout,
-          style: AppTextStyles.bodyLarge.copyWith(
-            color: AppColors.error,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMenuItem({
-    required BuildContext context,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return ListTile(
-      leading: Icon(
-        icon,
-        color: Theme.of(context).colorScheme.primary,
-      ),
-      title: Text(
-        title,
-        style: AppTextStyles.bodyLarge.copyWith(
-          fontWeight: FontWeight.w500,
-          color: Theme.of(context).textTheme.bodyMedium?.color,
-        ),
-      ),
-      subtitle: Text(
-        subtitle,
-        style: AppTextStyles.bodyMedium.copyWith(
-          color: Theme.of(context).textTheme.bodySmall?.color,
-        ),
-      ),
-      trailing: Icon(
-        Icons.arrow_forward_ios,
-        size: 16,
-        color: Theme.of(context).textTheme.bodySmall?.color,
-      ),
-      onTap: onTap,
-    );
-  }
-
-  Widget _buildMenuSection(BuildContext context, AppLocalizations l10n) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Theme.of(context).colorScheme.outline),
-      ),
-      child: Column(
-        children: [
-          _buildMenuItem(
-            context: context,
-            icon: Icons.favorite_outline,
-            title: l10n.savedItems,
-            subtitle: l10n.yourSavedProducts,
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const WishlistPage(),
-                ),
-              );
-            },
-          ),
-          _buildDivider(),
-          _buildMenuItem(
-            context: context,
-            icon: Icons.home_outlined,
-            title: _tr('المواقع المحفوظة', 'Saved locations'),
-            subtitle: _tr('إدارة موقع المنزل والعمل للمشاركة في الدردشة', 'Manage home and work locations for sharing in chats'),
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const EditHomeAddressesPage(),
-                ),
-              );
-            },
           ),
         ],
       ),
@@ -555,6 +469,8 @@ class _AccountPageState extends State<AccountPage> {
           maxChildSize: 0.95,
           builder: (context, scrollController) {
             final l10n = AppLocalizations.of(context)!;
+            final auth = context.watch<EnhancedAuthService>();
+            final signedIn = auth.user != null && !auth.isGuest && auth.user?.isAnonymous == false;
             return Column(
               children: [
                 // Header
@@ -676,6 +592,7 @@ class _AccountPageState extends State<AccountPage> {
                         ),
                         _buildDivider(),
                         _buildDivider(),
+                        if (signedIn) ...[
                         // Coin Wallet
                         Consumer<CoinService>(
                           builder: (context, coinSvc, _) => ListTile(
@@ -713,6 +630,17 @@ class _AccountPageState extends State<AccountPage> {
                               );
                             },
                           ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.block_outlined),
+                          title: Text(_tr('المستخدمون المحظورون', 'Blocked users')),
+                          subtitle: Text(_tr('إدارة قائمة الحظر', 'Manage your block list')),
+                          trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                          onTap: () {
+                            Navigator.pop(context);
+                            Navigator.push(this.context, MaterialPageRoute(
+                              builder: (_) => const BlockedUsersPage()));
+                          },
                         ),
                         // Addresses
                         AccountSettingsActionTile(
@@ -851,6 +779,7 @@ class _AccountPageState extends State<AccountPage> {
                             ),
                           ),
                         ),
+                        ],
                         const SizedBox(height: 20),
                       ],
                     ),

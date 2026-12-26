@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../../../core/models/coin_package.dart';
 import '../../../../core/services/coin_service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -105,7 +104,7 @@ class CoinWalletPage extends StatelessWidget {
           const SizedBox(height: 8),
           _buildEarnItem(
               Icons.shopping_bag_outlined,
-              isArabic ? 'نشر منتج' : 'Post a product',
+              isArabic ? 'نشر منتج (حتى 10 منشورات يومياً)' : 'Post a product (up to 10 listing rewards/day)',
               '+${CoinRewards.postProduct}',
               context),
           _buildEarnItem(
@@ -116,9 +115,9 @@ class CoinWalletPage extends StatelessWidget {
           _buildEarnItem(
               Icons.share_outlined,
               isArabic
-                  ? 'مشاركة منتج عبر واتساب'
-                  : 'Share product via WhatsApp',
-              '+${CoinRewards.shareProduct}',
+                  ? 'مكافأة المشاركة غير متاحة حالياً'
+                  : 'Share reward temporarily unavailable',
+              '—',
               context),
           _buildEarnItem(
               Icons.person_add_outlined,
