@@ -1,6 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import 'moderation_queue_page.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -16,7 +16,6 @@ class AdminDashboardPage extends StatefulWidget {
 
 class _AdminDashboardPageState extends State<AdminDashboardPage> {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final FirebaseFunctions _functions = FirebaseFunctions.instance;
   final TextEditingController _searchController = TextEditingController();
   bool _isBusy = false;
   static const int _usersPageSize = 15;
@@ -50,6 +49,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('لوحة تحكم المشرف'),
+          actions: [if(isAdmin) IconButton(tooltip:'البلاغات',icon:const Icon(Icons.flag_outlined),onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const ModerationQueuePage())))],
           bottom: const TabBar(
             tabs: [
               Tab(text: 'المستخدمون'),
