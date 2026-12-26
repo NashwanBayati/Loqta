@@ -91,14 +91,21 @@ class PostEngagementService {
   ) =>
       _mutate(kind, id, 'view');
 
-  Future<void> setFollowing(String sellerId, bool following) async {
-    await (_functions ?? FirebaseFunctions.instance)
+  Future<bool> setFollowing(String sellerId, bool following) async {
+    final result = await (_functions ?? FirebaseFunctions.instance)
         .httpsCallable('mutateSellerEngagement')
         .call(<String, dynamic>{
       'sellerId': sellerId,
       'action': 'follow',
       'value': following,
     });
+    final data = result.data;
+    if (data is! Map ||
+        data['following'] is! bool ||
+        data['following'] != following) {
+      throw const FormatException('Invalid follow response');
+    }
+    return data['following'] as bool;
   }
 
   Future<void> setRating(String sellerId, int rating) async {

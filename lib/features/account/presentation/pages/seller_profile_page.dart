@@ -12,8 +12,8 @@ import '../../../../core/models/service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../../core/services/post_engagement_service.dart';
 import '../../../../core/services/product_service.dart';
-import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
+import '../widgets/seller_follow_button.dart';
 import '../../../home/presentation/widgets/discover_post_card.dart';
 import '../../../product/presentation/pages/product_details_page.dart';
 import '../../../services/presentation/pages/service_details_page.dart';
@@ -38,7 +38,6 @@ class _SellerProfilePageState extends State<SellerProfilePage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  bool _followBusy = false;
   bool _ratingBusy = false;
 
   bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
@@ -61,7 +60,13 @@ class _SellerProfilePageState extends State<SellerProfilePage>
     return Scaffold(
       appBar: AppBar(
         title: Text(_tr('صفحة البائع', 'Seller Profile')),
-        actions: [ModerationActionsButton(targetType: ReportTarget.user, targetId: widget.sellerId, targetUserId: widget.sellerId, targetUserName: widget.sellerName)],
+        actions: [
+          ModerationActionsButton(
+              targetType: ReportTarget.user,
+              targetId: widget.sellerId,
+              targetUserId: widget.sellerId,
+              targetUserName: widget.sellerName)
+        ],
       ),
       body: Column(
         children: [
@@ -70,9 +75,10 @@ class _SellerProfilePageState extends State<SellerProfilePage>
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
             child: Container(
               decoration: BoxDecoration(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : AppColors.primary.withValues(alpha: 0.08),
+                color: Theme.of(context)
+                    .colorScheme
+                    .secondary
+                    .withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: TabBar(
@@ -80,14 +86,10 @@ class _SellerProfilePageState extends State<SellerProfilePage>
                 dividerColor: Colors.transparent,
                 indicatorSize: TabBarIndicatorSize.tab,
                 indicator: BoxDecoration(
-                  color: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFFD4AF37)
-                      : Theme.of(context).colorScheme.primary,
+                  color: Theme.of(context).colorScheme.primary,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                labelColor: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.black
-                    : Colors.white,
+                labelColor: Theme.of(context).colorScheme.onPrimary,
                 unselectedLabelColor:
                     Theme.of(context).textTheme.bodyMedium?.color,
                 tabs: [
@@ -113,11 +115,17 @@ class _SellerProfilePageState extends State<SellerProfilePage>
 
   Widget _buildHeader() {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: _firestore.collection('public_profiles').doc(widget.sellerId).snapshots(),
+      stream: _firestore
+          .collection('public_profiles')
+          .doc(widget.sellerId)
+          .snapshots(),
       builder: (context, snapshot) {
-        final currentUserId =
-            context.watch<EnhancedAuthService>().user?.uid ?? 'guest_user';
-        final isOwnProfile = currentUserId == widget.sellerId;
+        final auth = context.watch<EnhancedAuthService>();
+        final currentUserId = auth.user?.uid;
+        final signedIn = currentUserId != null &&
+            !auth.isGuest &&
+            auth.user?.isAnonymous != true;
+        final isOwnProfile = signedIn && currentUserId == widget.sellerId;
 
         final data = snapshot.data?.data() ?? const <String, dynamic>{};
         final resolvedName =
@@ -142,81 +150,91 @@ class _SellerProfilePageState extends State<SellerProfilePage>
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: Theme.of(context).dividerColor),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildAvatar(resolvedAvatar, resolvedName),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        resolvedName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.titleMedium.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _tr('حساب متجر', 'Store account'),
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: Theme.of(context).textTheme.bodySmall?.color,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
+                Row(
+                  children: [
+                    _buildAvatar(resolvedAvatar, resolvedName),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _buildStatChip(
-                            icon: Icons.groups_2_outlined,
-                            label: _tr('متابع', 'followers'),
-                            value: '$followerCount',
+                          Text(
+                            resolvedName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color:
+                                      Theme.of(context).colorScheme.onSurface,
+                                ),
                           ),
-                          _buildStatChip(
-                            icon: Icons.star,
-                            label: _tr('تقييم', 'rating'),
-                            value: ratingCount > 0
-                                ? '${ratingAvg.toStringAsFixed(1)} ($ratingCount)'
-                                : _tr('جديد', 'new'),
+                          const SizedBox(height: 4),
+                          Text(
+                            _tr('حساب متجر', 'Store account'),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color:
+                                      Theme.of(context).colorScheme.secondary,
+                                ),
                           ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                if (!isOwnProfile)
-                  StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                    stream: _firestore
-                        .collection('users')
-                        .doc(widget.sellerId)
-                        .collection('followers')
-                        .doc(currentUserId)
-                        .snapshots(),
-                    builder: (context, followSnapshot) {
-                      final isFollowing = followSnapshot.data?.exists ?? false;
-                      return FilledButton.tonal(
-                        onPressed: _followBusy ? null : () => _toggleFollow(
-                          currentUserId: currentUserId,
-                          isCurrentlyFollowing: isFollowing,
-                        ),
-                        child: Text(
-                          isFollowing
-                              ? _tr('إلغاء المتابعة', 'Following')
-                              : _tr('متابعة', 'Follow'),
-                        ),
-                      );
-                    },
-                  ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _buildStatChip(
+                        icon: Icons.groups_2_outlined,
+                        label: _tr('متابع', 'followers'),
+                        value: '$followerCount'),
+                    _buildStatChip(
+                        icon: Icons.star_outline,
+                        label: _tr('تقييم', 'rating'),
+                        value: ratingCount > 0
+                            ? '${ratingAvg.toStringAsFixed(1)} ($ratingCount)'
+                            : _tr('جديد', 'new')),
+                  ],
+                ),
                 if (!isOwnProfile) ...[
-                  const SizedBox(width: 6),
-                  IconButton(
-                    tooltip: _tr('تقييم البائع', 'Rate seller'),
-                    onPressed: _ratingBusy ? null : _openRateDialog,
-                    icon: const Icon(Icons.star_rate_rounded),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SellerFollowButton(
+                          key: ValueKey(
+                              'follow:${widget.sellerId}:$currentUserId:$signedIn'),
+                          signedIn: signedIn,
+                          watchFollowing: () => _firestore
+                              .collection('users')
+                              .doc(widget.sellerId)
+                              .collection('followers')
+                              .doc(currentUserId!)
+                              .snapshots()
+                              .map((doc) => doc.exists),
+                          setFollowing: (desired) => PostEngagementService()
+                              .setFollowing(widget.sellerId, desired),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.outlined(
+                        tooltip: _tr('تقييم البائع', 'Rate seller'),
+                        onPressed: _ratingBusy ? null : _openRateDialog,
+                        icon: Icon(Icons.star_rate_rounded,
+                            color: Theme.of(context).colorScheme.secondary),
+                      ),
+                    ],
                   ),
                 ],
               ],
@@ -235,20 +253,19 @@ class _SellerProfilePageState extends State<SellerProfilePage>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? Colors.white.withValues(alpha: 0.06)
-            : AppColors.primary.withValues(alpha: 0.08),
+        color: Theme.of(context).colorScheme.secondary.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 14, color: Theme.of(context).colorScheme.primary),
+          Icon(icon, size: 14, color: Theme.of(context).colorScheme.secondary),
           const SizedBox(width: 6),
           Text(
             '$value $label',
             style: AppTextStyles.labelSmall.copyWith(
               fontWeight: FontWeight.w700,
+              color: Theme.of(context).colorScheme.onSurface,
             ),
           ),
         ],
@@ -305,33 +322,13 @@ class _SellerProfilePageState extends State<SellerProfilePage>
     );
   }
 
-  Future<void> _toggleFollow({
-    required String currentUserId,
-    required bool isCurrentlyFollowing,
-  }) async {
-    final auth = context.read<EnhancedAuthService>();
-    if (_followBusy) return;
-    if (auth.user?.uid != currentUserId || auth.isGuest || auth.user?.isAnonymous == true) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        _tr('سجّل الدخول أولاً', 'Please sign in first'))));
-      return;
-    }
-    setState(() => _followBusy = true);
-    try {
-      await PostEngagementService().setFollowing(widget.sellerId, !isCurrentlyFollowing);
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        _tr('تعذر تحديث المتابعة', 'Failed to update following'))));
-    } finally {
-      if (mounted) setState(() => _followBusy = false);
-    }
-  }
-
   Future<void> _openRateDialog() async {
-    final currentUserId =
-        context.read<EnhancedAuthService>().user?.uid ?? 'guest_user';
+    final auth = context.read<EnhancedAuthService>();
+    final currentUserId = auth.user?.uid;
 
-    if (currentUserId == 'guest_user') {
+    if (currentUserId == null ||
+        auth.isGuest ||
+        auth.user?.isAnonymous == true) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
             content: Text(_tr('سجل الدخول أولاً', 'Please sign in first'))),
@@ -369,7 +366,7 @@ class _SellerProfilePageState extends State<SellerProfilePage>
                           setStateDialog(() => selected = star.toDouble()),
                       icon: Icon(
                         star <= selected ? Icons.star : Icons.star_border,
-                        color: const Color(0xFFD4AF37),
+                        color: Theme.of(context).colorScheme.primary,
                       ),
                     );
                   }),
@@ -391,51 +388,62 @@ class _SellerProfilePageState extends State<SellerProfilePage>
       ),
     );
 
-    if (result == null) return;
+    if (result == null ||
+        !mounted ||
+        context.read<EnhancedAuthService>().user?.uid != currentUserId) return;
     await _submitRating(rating: result);
   }
 
   Future<void> _submitRating({required double rating}) async {
     final auth = context.read<EnhancedAuthService>();
     final uid = auth.user?.uid;
-    if (_ratingBusy || uid == null || uid == widget.sellerId ||
-        auth.isGuest || auth.user?.isAnonymous == true) return;
+    if (_ratingBusy ||
+        uid == null ||
+        uid == widget.sellerId ||
+        auth.isGuest ||
+        auth.user?.isAnonymous == true) return;
     setState(() => _ratingBusy = true);
     try {
       await PostEngagementService().setRating(widget.sellerId, rating.toInt());
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        _tr('تم حفظ التقييم', 'Rating saved'))));
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(_tr('تم حفظ التقييم', 'Rating saved'))));
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        _tr('تعذر حفظ التقييم', 'Failed to save rating'))));
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(_tr('تعذر حفظ التقييم', 'Failed to save rating'))));
     } finally {
       if (mounted) setState(() => _ratingBusy = false);
     }
   }
 
-  Future<bool> _setListingEngagement(EngagementListingKind kind, String id,
-      bool desired, bool like) async {
+  Future<bool> _setListingEngagement(
+      EngagementListingKind kind, String id, bool desired, bool like) async {
     final auth = context.read<EnhancedAuthService>();
     final uid = auth.user?.uid;
     if (uid == null || auth.isGuest || auth.user?.isAnonymous == true) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        _tr('سجّل الدخول أولاً', 'Please sign in first'))));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_tr('سجّل الدخول أولاً', 'Please sign in first'))));
       return false;
     }
     try {
       final service = PostEngagementService();
-      final result = like ? await service.setLiked(kind, id, desired)
+      final result = like
+          ? await service.setLiked(kind, id, desired)
           : await service.setSaved(kind, id, desired);
-      if (!mounted || context.read<EnhancedAuthService>().user?.uid != uid) return false;
+      if (!mounted || context.read<EnhancedAuthService>().user?.uid != uid)
+        return false;
       if (kind == EngagementListingKind.product) {
         context.read<ProductService?>()?.applyEngagementResult(id, uid, result,
-          updateLike: like, updateSave: !like);
+            updateLike: like, updateSave: !like);
       }
       return (like ? result.liked : result.saved) == desired;
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        like ? _tr('تعذر حفظ الإعجاب', 'Failed to save like')
-             : _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))));
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(like
+                ? _tr('تعذر حفظ الإعجاب', 'Failed to save like')
+                : _tr('تعذر حفظ المفضلة', 'Failed to save favorite'))));
       return false;
     }
   }
@@ -451,7 +459,8 @@ class _SellerProfilePageState extends State<SellerProfilePage>
           return const Center(child: CircularProgressIndicator());
         }
 
-        final viewerOwnsProfile = context.read<EnhancedAuthService>().user?.uid == widget.sellerId;
+        final viewerOwnsProfile =
+            context.read<EnhancedAuthService>().user?.uid == widget.sellerId;
         final now = DateTime.now();
         final products = (snapshot.data?.docs ?? [])
             .map((doc) => Product.fromJson({...doc.data(), 'id': doc.id}))
@@ -480,8 +489,10 @@ class _SellerProfilePageState extends State<SellerProfilePage>
           itemBuilder: (context, index) {
             final product = products[index];
             final viewer = context.read<EnhancedAuthService>().user?.uid;
-            product.isFavorite = viewer != null && product.savedBy.contains(viewer);
-            product.isLiked = viewer != null && product.likedBy.contains(viewer);
+            product.isFavorite =
+                viewer != null && product.savedBy.contains(viewer);
+            product.isLiked =
+                viewer != null && product.likedBy.contains(viewer);
             final distance = _distanceKm(
                 userLat, userLng, product.locationLat, product.locationLng);
             return DiscoverPostCard(
@@ -496,9 +507,9 @@ class _SellerProfilePageState extends State<SellerProfilePage>
                 );
               },
               onFavoriteTap: (desired) => _setListingEngagement(
-                EngagementListingKind.product, product.id, desired, false),
+                  EngagementListingKind.product, product.id, desired, false),
               onLikeTap: (desired) => _setListingEngagement(
-                EngagementListingKind.product, product.id, desired, true),
+                  EngagementListingKind.product, product.id, desired, true),
             );
           },
         );
@@ -543,8 +554,10 @@ class _SellerProfilePageState extends State<SellerProfilePage>
           itemBuilder: (context, index) {
             final service = services[index];
             final viewer = context.read<EnhancedAuthService>().user?.uid;
-            service.isFavorite = viewer != null && service.savedBy.contains(viewer);
-            service.isLiked = viewer != null && service.likedBy.contains(viewer);
+            service.isFavorite =
+                viewer != null && service.savedBy.contains(viewer);
+            service.isLiked =
+                viewer != null && service.likedBy.contains(viewer);
             final distance = _distanceKm(
                 userLat, userLng, service.locationLat, service.locationLng);
             return DiscoverPostCard(
@@ -559,9 +572,9 @@ class _SellerProfilePageState extends State<SellerProfilePage>
                 );
               },
               onFavoriteTap: (desired) => _setListingEngagement(
-                EngagementListingKind.service, service.id, desired, false),
+                  EngagementListingKind.service, service.id, desired, false),
               onLikeTap: (desired) => _setListingEngagement(
-                EngagementListingKind.service, service.id, desired, true),
+                  EngagementListingKind.service, service.id, desired, true),
             );
           },
         );
