@@ -1,0 +1,33 @@
+name: Build LOQTA Cloudflare Pages package (no deployment)
+on:
+  push:
+    branches: [nono/loqta-cloudflare-hosting]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.10'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm --prefix deeplink-web test
+      - run: bash scripts/build-cloudflare-web.sh
+      - name: Bundle Cloudflare functions
+        working-directory: deeplink-web
+        run: npx --yes --package=wrangler@4.177.0 -- wrangler pages functions build --outdir ../build/cloudflare-functions
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LOQTA-Cloudflare-Pages-package
+          path: |
+            build/cloudflare-pages
+            deeplink-web/functions
+            deeplink-web/src
+          if-no-files-found: error
