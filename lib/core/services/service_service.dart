@@ -3,6 +3,7 @@ import '../models/service.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'discover_ranking_service.dart';
 import 'image_compression_service.dart';
+import 'secure_interactions.dart';
 
 class ServiceService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -12,11 +13,14 @@ class ServiceService {
 
   Stream<List<Service>> streamServices() {
     return _servicesRef
-        .orderBy('postedAt', descending: true)
+        .where('interactionVersion',isEqualTo:2).orderBy('postedAt', descending: true).limit(30)
         .snapshots()
-        .map((snapshot) {
+        .asyncMap((snapshot) async {
+      final uid=SecureInteractions.memberUid;
+      final states=await SecureInteractions.states('services',snapshot.docs.map((d)=>d.id).toList());
+      if(uid!=SecureInteractions.memberUid)throw StateError('Authentication changed');
       return snapshot.docs.map((doc) {
-        final data = doc.data();
+        final data = SecureInteractions.hydrate(doc.data(), states[doc.id]??const ListingInteractionState(), uid);
         final rawPostedAt = data['postedAt'];
 
         DateTime postedAt = DateTime.now();
@@ -155,8 +159,8 @@ class ServiceService {
       'locationLat': null,
       'locationLng': null,
       'discoverThumbUrl': discoverThumbUrl,
-      'savedBy': const <String>[],
-      'likedBy': const <String>[],
+      'interactionVersion': 2,
+      'saveCount': 0,
       'likeCount': 0,
       'viewCount': 0,
       'relevanceScore': relevanceScore,

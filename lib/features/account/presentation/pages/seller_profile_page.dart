@@ -416,7 +416,7 @@ class _SellerProfilePageState extends State<SellerProfilePage>
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: _firestore
           .collection('products')
-          .where('sellerId', isEqualTo: widget.sellerId)
+          .where('sellerId', isEqualTo: widget.sellerId).where('interactionVersion',isEqualTo:2).limit(50)
           .snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -461,8 +461,8 @@ class _SellerProfilePageState extends State<SellerProfilePage>
                   ),
                 );
               },
-              onFavoriteTap: (isFavorite) async => true,
-              onLikeTap: (isLiked) async => true,
+              onFavoriteTap: (active) => _interact('products', product.id, 'save', active),
+              onLikeTap: (active) => _interact('products', product.id, 'like', active),
             );
           },
         );
@@ -470,11 +470,16 @@ class _SellerProfilePageState extends State<SellerProfilePage>
     );
   }
 
+  Future<bool> _interact(String collection,String id,String action,bool active) async {
+    try { await SecureInteractions.listing(collection,id,action,active:active); return true; }
+    catch (_) { if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_tr('تعذر تنفيذ الطلب','Could not update interaction'))));return false; }
+  }
+
   Widget _buildServices() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: _firestore
           .collection('services')
-          .where('ownerId', isEqualTo: widget.sellerId)
+          .where('ownerId', isEqualTo: widget.sellerId).where('interactionVersion',isEqualTo:2).limit(50)
           .snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -519,8 +524,8 @@ class _SellerProfilePageState extends State<SellerProfilePage>
                   ),
                 );
               },
-              onFavoriteTap: (isFavorite) async => true,
-              onLikeTap: (isLiked) async => true,
+              onFavoriteTap: (active) => _interact('services', service.id, 'save', active),
+              onLikeTap: (active) => _interact('services', service.id, 'like', active),
             );
           },
         );

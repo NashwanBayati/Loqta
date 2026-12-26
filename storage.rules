@@ -5,7 +5,10 @@ service firebase.storage {
     function own(uid) { return member() && request.auth.uid == uid; }
     function admin() { return member() && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.isAdmin == true; }
     function image() { return request.resource != null && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/(jpeg|png|webp)'); }
-    function chatMember(chatId) { return member() && request.auth.uid in firestore.get(/databases/(default)/documents/chats/$(chatId)).data.participant_ids; }
+    function chatData(chatId) { return firestore.get(/databases/(default)/documents/chats/$(chatId)).data; }
+    function chatMember(chatId) { return member() && request.auth.uid in chatData(chatId).participant_ids; }
+    function other(data) { return data.participant_ids[0] == request.auth.uid ? data.participant_ids[1] : data.participant_ids[0]; }
+    function canUploadChat(chatId) { let d=chatData(chatId); return chatMember(chatId) && !firestore.exists(/databases/(default)/documents/communication_blocks/$(request.auth.uid)/peers/$(other(d))); }
     match /products/{uid}/{productId}/{filename} { allow read: if true; allow create,update: if own(uid) && image(); allow delete: if own(uid) || admin(); }
     match /services/{uid}/{serviceId}/{filename} { allow read: if true; allow create,update: if own(uid) && image(); allow delete: if own(uid) || admin(); }
     // Legacy product images remain visible. Legacy upload path is disabled.
@@ -13,7 +16,7 @@ service firebase.storage {
     match /product_images/admin_ads/{filename} { allow read: if true; allow create,update: if admin() && image(); allow delete: if admin(); }
     match /admin_ads/{filename} { allow read: if true; allow create,update: if admin() && image(); allow delete: if admin(); }
     // New private attachments never use the old flat shared path.
-    match /chat_images/{chatId}/{uid}/{filename} { allow read: if chatMember(chatId); allow create: if own(uid) && chatMember(chatId) && image(); allow update,delete: if false; }
+    match /chat_images/{chatId}/{uid}/{filename} { allow read: if chatMember(chatId); allow create: if own(uid) && canUploadChat(chatId) && image(); allow update,delete: if false; }
     match /{allPaths=**} { allow read,write: if false; }
   }
 }

@@ -248,7 +248,7 @@ class _SearchPageState extends State<SearchPage> {
     if (_loading || !_hasMore) return;
     setState(() { _loading = true; _loadError = null; });
     try {
-      var query = FirebaseFirestore.instance.collection('products').orderBy(FieldPath.documentId).limit(50);
+      var query = FirebaseFirestore.instance.collection('products').where('interactionVersion',isEqualTo:2).orderBy(FieldPath.documentId).limit(50);
       if (_cursor != null) query = query.startAfterDocument(_cursor!);
       final page = await query.get();
       final products = <Product>[];
