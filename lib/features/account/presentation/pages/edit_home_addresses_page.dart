@@ -1,541 +1,407 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import 'package:geolocator/geolocator.dart';
-
+import 'package:url_launcher/url_launcher.dart';
+import 'package:provider/provider.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
-import '../../../../core/theme/app_colors.dart';
-import '../../../../core/widgets/custom_app_bar.dart';
+
 import '../../../../core/constants/iraq_governorates.dart';
+import '../../../../core/services/saved_location_store.dart';
+import '../../../../core/widgets/custom_app_bar.dart';
 
 class EditHomeAddressesPage extends StatefulWidget {
-  const EditHomeAddressesPage({Key? key}) : super(key: key);
+  final int? initialSlot;
+  const EditHomeAddressesPage({super.key, this.initialSlot});
 
   @override
   State<EditHomeAddressesPage> createState() => _EditHomeAddressesPageState();
 }
 
 class _EditHomeAddressesPageState extends State<EditHomeAddressesPage> {
-  // Home 1
-  String? _governorate1;
-  double? _lat1;
-  double? _lng1;
-  bool _isLoading1 = false;
-
-  // Home 2
-  String? _governorate2;
-  double? _lat2;
-  double? _lng2;
-  bool _isLoading2 = false;
+  SavedLocationStore? _store;
+  SavedLocations _locations = const SavedLocations();
+  bool _loading = true;
+  bool _loadFailed = false;
+  int? _busySlot;
+  bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  String _tr(String ar, String en) => _ar ? ar : en;
+  String _slotName(int slot) =>
+      slot == 1 ? _tr('المنزل', 'Home') : _tr('العمل', 'Work');
 
   @override
   void initState() {
     super.initState();
-    _loadCurrentAddresses();
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null && !user.isAnonymous) {
+      _store = SavedLocationStore(user.uid);
+    }
+    _load();
   }
 
-  void _loadCurrentAddresses() {
-    final authService =
-        Provider.of<EnhancedAuthService>(context, listen: false);
-    final appUser = authService.appUser;
-
-    if (appUser != null) {
-      _governorate1 = appUser.homeGovernorate1;
-      _lat1 = appUser.homeAddress1Lat;
-      _lng1 = appUser.homeAddress1Lng;
-
-      _governorate2 = appUser.homeGovernorate2;
-      _lat2 = appUser.homeAddress2Lat;
-      _lng2 = appUser.homeAddress2Lng;
+  Future<void> _load() async {
+    if (_store == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
     }
-  }
-
-  Future<bool> _ensureLocationAccess() async {
-    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('يرجى تفعيل خدمة الموقع (GPS) أولاً'),
-            action: SnackBarAction(
-              label: 'الإعدادات',
-              onPressed: Geolocator.openLocationSettings,
-            ),
-          ),
-        );
-      }
-      return false;
-    }
-
-    var permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
-
-    if (permission == LocationPermission.denied) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تم رفض إذن الموقع')),
-        );
-      }
-      return false;
-    }
-
-    if (permission == LocationPermission.deniedForever) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content:
-                const Text('إذن الموقع مرفوض دائمًا، فعّله من إعدادات التطبيق'),
-            action: SnackBarAction(
-              label: 'الإعدادات',
-              onPressed: Geolocator.openAppSettings,
-            ),
-          ),
-        );
-      }
-      return false;
-    }
-
-    return true;
-  }
-
-  Future<void> _captureLocation(int homeNumber) async {
-    final isHome1 = homeNumber == 1;
-    setState(() {
-      if (isHome1) {
-        _isLoading1 = true;
-      } else {
-        _isLoading2 = true;
-      }
-    });
-
+    if (mounted) setState(() { _loading = true; _loadFailed = false; });
     try {
-      final canProceed = await _ensureLocationAccess();
-      if (!canProceed) {
+      final locations = await _store!.load();
+      if (mounted) setState(() => _locations = locations);
+    } catch (_) {
+      if (mounted) setState(() => _loadFailed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _message(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String _governorate(double lat, double lng) {
+    // The label is merely a nearest-governorate approximation, not the pin.
+    if (lat < 29 || lat > 37.5 || lng < 38 || lng > 49) {
+      return 'خارج العراق';
+    }
+    return IraqGovernorates.getNearestGovernorate(lat, lng).nameArabic;
+  }
+
+  Future<void> _openMap({double? lat, double? lng}) async {
+    final url = lat != null && lng != null
+        ? Uri.https('www.google.com', '/maps/search/', {
+            'api': '1', 'query': '$lat,$lng',
+          })
+        : Uri.parse('https://www.google.com/maps/');
+    try {
+      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+        _message(_tr('تعذر فتح الخريطة.', 'Unable to open the map.'));
+      }
+    } catch (_) {
+      _message(_tr('تعذر فتح الخريطة.', 'Unable to open the map.'));
+    }
+  }
+
+  Future<void> _capture(int slot) async {
+    if (_busySlot != null) return;
+    setState(() => _busySlot = slot);
+    try {
+      if (!kIsWeb && !await Geolocator.isLocationServiceEnabled()) {
+        _message(_tr('يرجى تفعيل خدمة الموقع (GPS).', 'Enable location services first.'));
         return;
       }
-
-      final position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-      );
-
-      // Auto-detect governorate
-      final nearestGovernorate = IraqGovernorates.getNearestGovernorate(
-        position.latitude,
-        position.longitude,
-      );
-
-      setState(() {
-        if (isHome1) {
-          _governorate1 = nearestGovernorate.nameArabic;
-          _lat1 = position.latitude;
-          _lng1 = position.longitude;
-          _isLoading1 = false;
-        } else {
-          _governorate2 = nearestGovernorate.nameArabic;
-          _lat2 = position.latitude;
-          _lng2 = position.longitude;
-          _isLoading2 = false;
-        }
-      });
-
-      // Auto-save
-      await _saveAddresses();
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'تم حفظ ${nearestGovernorate.nameArabic}',
-            ),
-            backgroundColor: Colors.green,
-            duration: const Duration(seconds: 2),
-          ),
-        );
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
       }
-    } catch (e) {
-      setState(() {
-        if (isHome1) {
-          _isLoading1 = false;
-        } else {
-          _isLoading2 = false;
-        }
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('تعذر الحصول على الموقع، حاول مرة أخرى'),
-            backgroundColor: Colors.red,
-          ),
-        );
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        _message(_tr('لم يتم منح إذن الموقع. راجع إعدادات الجهاز أو استخدم الخريطة.',
+          'Location permission is not available. Check settings or choose a map pin.'));
+        return;
       }
-    }
-  }
-
-  Future<void> _saveAddresses() async {
-    try {
-      final authService =
-          Provider.of<EnhancedAuthService>(context, listen: false);
-      final currentUser = authService.appUser;
-
-      if (currentUser != null) {
-        final updatedUser = currentUser.copyWith(
-          homeGovernorate1: _governorate1,
-          homeArea1: null,
-          homeAddress1Lat: _lat1,
-          homeAddress1Lng: _lng1,
-          homeGovernorate2: _governorate2,
-          homeArea2: null,
-          homeAddress2Lat: _lat2,
-          homeAddress2Lng: _lng2,
-        );
-
-        await authService.updateUserProfile(updatedUser);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('خطأ في الحفظ: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
-  }
-
-  void _clearLocation(int homeNumber) {
-    setState(() {
-      if (homeNumber == 1) {
-        _governorate1 = null;
-        _lat1 = null;
-        _lng1 = null;
-      } else {
-        _governorate2 = null;
-        _lat2 = null;
-        _lng2 = null;
-      }
-    });
-    _saveAddresses();
-  }
-
-  Future<void> _setManualLocation(int homeNumber, IraqGovernorate g) async {
-    setState(() {
-      if (homeNumber == 1) {
-        _governorate1 = g.nameArabic;
-        _lat1 = g.centerLat;
-        _lng1 = g.centerLng;
-      } else {
-        _governorate2 = g.nameArabic;
-        _lat2 = g.centerLat;
-        _lng2 = g.centerLng;
-      }
-    });
-    await _saveAddresses();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('تم حفظ ${g.nameArabic}'),
-          backgroundColor: Colors.green,
-          duration: const Duration(seconds: 2),
+      final point = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 20),
         ),
       );
+      if (!mounted) return;
+      await _confirmPoint(slot, point.latitude, point.longitude,
+          accuracy: point.accuracy);
+    } catch (_) {
+      _message(_tr('تعذر تحديد الموقع. أعد المحاولة أو اختر نقطة من الخريطة.',
+        'Could not get your location. Try again or select a map pin.'));
+    } finally {
+      if (mounted) setState(() => _busySlot = null);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: const CustomAppBar(
-        title: 'عناويني في العراق',
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          // Info Card
-          Card(
-            color: Colors.blue.shade50,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
+  Future<void> _manual(int slot) async {
+    if (_busySlot != null) return;
+    final previous = _locations.forSlot(slot);
+    final controller = TextEditingController(
+      text: previous == null ? '' : '${previous.latitude}, ${previous.longitude}',
+    );
+    final point = await showDialog<(double, double)>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final value = SavedLocation.parseCoordinates(controller.text);
+          return AlertDialog(
+            title: Text(_tr('تحديد موقع ${_slotName(slot)}', 'Choose ${_slotName(slot)} on a map')),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.info_outline,
-                      color: Colors.blue.shade700, size: 28),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'اختر محافظتك يدوياً من القائمة، أو اضغط GPS لحفظ موقعك الدقيق. الموقع المحفوظ يُستخدم للنشر ويُرسل في المحادثات.',
-                      style: TextStyle(
-                        color: Colors.blue.shade700,
-                        fontSize: 14,
-                        height: 1.5,
-                      ),
+                  Text(_tr(
+                    'افتح الخريطة، اضغط مطولاً على النقطة المطلوبة وانسخ الإحداثيات، ثم ألصقها هنا. لا تحتاج اسم الشارع أو رقم المنزل.',
+                    'Open the map, drop a pin and copy its coordinates here. No street or house number needed.')),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => _openMap(),
+                    icon: const Icon(Icons.map_outlined),
+                    label: Text(_tr('افتح الخريطة', 'Open map')),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const Key('saved-location-coordinates'),
+                    controller: controller,
+                    textDirection: TextDirection.ltr,
+                    decoration: InputDecoration(
+                      labelText: _tr('الإحداثيات أو رابط الخريطة الكامل', 'Coordinates or full map link'),
+                      hintText: '33.12345, 44.12345',
+                      errorText: controller.text.trim().isNotEmpty && value == null
+                          ? _tr('أدخل إحداثيات صحيحة؛ الروابط المختصرة غير مدعومة.', 'Enter valid coordinates; short links are not supported.')
+                          : null,
                     ),
+                    onChanged: (_) => update(() {}),
                   ),
                 ],
               ),
             ),
-          ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context),
+                child: Text(_tr('إلغاء', 'Cancel'))),
+              FilledButton(
+                key: const Key('preview-map-pin'),
+                onPressed: value == null ? null : () => Navigator.pop(context, value),
+                child: Text(_tr('معاينة النقطة', 'Preview pin')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    controller.dispose();
+    if (point == null || !mounted) return;
+    setState(() => _busySlot = slot);
+    try {
+      await _confirmPoint(slot, point.$1, point.$2);
+    } finally {
+      if (mounted) setState(() => _busySlot = null);
+    }
+  }
 
-          const SizedBox(height: 32),
+  Future<void> _confirmPoint(int slot, double lat, double lng, {double? accuracy}) async {
+    var governorate = _governorate(lat, lng);
+    final confirmed = await showDialog<SavedLocation>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, update) {
+        final point = SavedLocation(governorate: governorate, latitude: lat, longitude: lng);
+        return AlertDialog(
+          title: Text(_tr('حفظ موقع ${_slotName(slot)}', 'Save ${_slotName(slot)} location')),
+          content: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(Icons.location_on_rounded, size: 44, color: Color(0xFFF97316)),
+              Text('${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}',
+                textAlign: TextAlign.center, textDirection: TextDirection.ltr,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (accuracy != null && accuracy.isFinite && accuracy >= 0)
+                Text(_tr('دقة الجهاز التقريبية: ${accuracy.round()} م',
+                    'Estimated device accuracy: ${accuracy.round()} m'),
+                  textAlign: TextAlign.center),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                initialValue: governorate,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: _tr('المحافظة (للعرض فقط)', 'Governorate (label only)'),
+                  border: const OutlineInputBorder(),
+                ),
+                items: [
+                  ...IraqGovernorates.all.map((g) => DropdownMenuItem(
+                      value: g.nameArabic, child: Text(_ar ? g.nameArabic : g.nameEnglish))),
+                  DropdownMenuItem(value: 'خارج العراق', child: Text(_tr('خارج العراق', 'Outside Iraq'))),
+                ],
+                onChanged: (value) { if (value != null) update(() => governorate = value); },
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(onPressed: () => _openMap(lat: lat, lng: lng),
+                icon: const Icon(Icons.map_outlined), label: Text(_tr('تحقق من النقطة على الخريطة', 'Check this pin on map'))),
+              Text(_tr('راجع النقطة قبل الحفظ. لن تُرسل هذه الإحداثيات لأحد إلا عندما تختار مشاركتها.',
+                'Check the pin before saving. These coordinates will only be sent when you choose to share them.'),
+                style: Theme.of(context).textTheme.bodySmall),
+            ],
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: Text(_tr('إلغاء', 'Cancel'))),
+            FilledButton(key: const Key('confirm-saved-location'),
+              onPressed: point.isValid ? () => Navigator.pop(context, point) : null,
+              child: Text(_tr('احفظ النقطة', 'Save pin'))),
+          ],
+        );
+      }),
+    );
+    if (confirmed == null || !mounted) return;
+    await _save(slot, confirmed);
+  }
 
-          // Home 1
-          _buildHomeCard(
-            title: 'المنزل',
-            icon: Icons.home,
-            iconColor: Colors.blue,
-            governorate: _governorate1,
-            latitude: _lat1,
-            longitude: _lng1,
-            isLoading: _isLoading1,
-            onCapture: () => _captureLocation(1),
-            onClear: () => _clearLocation(1),
-            onManualSelect: (g) => _setManualLocation(1, g),
-          ),
+  Future<void> _save(int slot, SavedLocation? location) async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      final result = await store.savePoint(slot, location);
+      if (!mounted) return;
+      setState(() => _locations = result);
+      _message(location == null
+        ? result.localOnly
+          ? _tr('تم الحذف من هذا الجهاز؛ المزامنة غير متاحة.', 'Cleared on this device; sync unavailable.')
+          : _tr('تم حذف الموقع.', 'Location cleared.')
+        : result.localOnly
+          ? _tr('تم الحفظ على هذا الجهاز فقط؛ المزامنة غير متاحة.', 'Saved on this device only; sync unavailable.')
+          : _tr('تم حفظ الموقع في حسابك.', 'Location saved to your account.'));
+    } catch (_) {
+      _message(_tr('تعذر حفظ الموقع. حاول مرة أخرى.', 'Could not save this location. Try again.'));
+    }
+  }
 
-          const SizedBox(height: 20),
-
-          // Home 2
-          _buildHomeCard(
-            title: 'العمل',
-            icon: Icons.home_outlined,
-            iconColor: Colors.green,
-            governorate: _governorate2,
-            latitude: _lat2,
-            longitude: _lng2,
-            isLoading: _isLoading2,
-            onCapture: () => _captureLocation(2),
-            onClear: () => _clearLocation(2),
-            onManualSelect: (g) => _setManualLocation(2, g),
-          ),
-
-          const SizedBox(height: 40),
+  Future<void> _clear(int slot) async {
+    if (_busySlot != null) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(_tr('حذف موقع ${_slotName(slot)}؟', 'Clear ${_slotName(slot)} location?')),
+        content: Text(_tr('لن يؤثر هذا على الموقع الآخر.', 'The other saved location is unchanged.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(_tr('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(_tr('حذف', 'Clear'))),
         ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    setState(() => _busySlot = slot);
+    try { await _save(slot, null); }
+    finally { if (mounted) setState(() => _busySlot = null); }
+  }
+
+  Widget _pointCard(int slot) {
+    final point = _locations.forSlot(slot);
+    final saved = point != null;
+    final legacy = context.watch<EnhancedAuthService>().appUser;
+    final oldLat = slot == 1 ? legacy?.homeAddress1Lat : legacy?.homeAddress2Lat;
+    final oldLng = slot == 1 ? legacy?.homeAddress1Lng : legacy?.homeAddress2Lng;
+    final oldValid = oldLat != null && oldLng != null &&
+      oldLat.isFinite && oldLng.isFinite && oldLat.abs() <= 90 && oldLng.abs() <= 180 &&
+      !(oldLat == 0 && oldLng == 0);
+    final busy = _busySlot == slot;
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      key: Key(slot == 1 ? 'saved-home-point' : 'saved-work-point'),
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: colors.outlineVariant)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Container(width: 46, height: 46,
+                decoration: BoxDecoration(color: colors.primaryContainer, borderRadius: BorderRadius.circular(13)),
+                child: Icon(slot == 1 ? Icons.home_outlined : Icons.work_outline, color: colors.onPrimaryContainer)),
+              const SizedBox(width: 12),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_slotName(slot), style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+                Text(saved ? _tr('نقطة محفوظة — للمشاركة عند اختيارك', 'Saved pin — share when you choose')
+                  : _tr('لم يتم تحديد النقطة بعد', 'No pin selected yet'),
+                  style: Theme.of(context).textTheme.bodySmall),
+              ])),
+              if (saved) Icon(Icons.check_circle, color: Colors.green.shade600),
+            ]),
+            const SizedBox(height: 12),
+            if (point != null) ...[
+              Row(children: [
+                const Icon(Icons.lock_outline, size: 15),
+                const SizedBox(width: 5),
+                Expanded(child: Text(_ar ? point.governorate :
+                  (IraqGovernorates.findByArabicName(point.governorate)?.nameEnglish ?? 'Outside Iraq'),
+                  style: const TextStyle(fontWeight: FontWeight.w700))),
+                TextButton(onPressed: _busySlot == null
+                  ? () => _openMap(lat: point.latitude, lng: point.longitude) : null,
+                  child: Text(_tr('معاينة', 'Preview'))),
+              ]),
+            ],
+            FilledButton.icon(
+              key: Key('capture-location-$slot'),
+              onPressed: _busySlot == null ? () => _capture(slot) : null,
+              icon: busy ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.my_location),
+              label: Text(_tr('استخدم موقعي الحالي', 'Use my current location')),
+            ),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              key: Key('manual-location-$slot'),
+              onPressed: _busySlot == null ? () => _manual(slot) : null,
+              icon: const Icon(Icons.map_outlined),
+              label: Text(_tr('اختر نقطة من الخريطة', 'Choose map pin')),
+            ),
+            if (!saved && oldValid)
+              TextButton.icon(
+                key: Key('reconfirm-old-location-$slot'),
+                onPressed: _busySlot == null ? () async {
+                  setState(() => _busySlot = slot);
+                  try { await _confirmPoint(slot, oldLat!, oldLng!); }
+                  finally { if (mounted) setState(() => _busySlot = null); }
+                } : null,
+                icon: const Icon(Icons.history),
+                label: Text(_tr('راجع وأعد تأكيد الموقع القديم', 'Review and reconfirm old location')),
+              ),
+            if (saved)
+              TextButton.icon(
+                key: Key('clear-location-$slot'),
+                onPressed: _busySlot == null ? () => _clear(slot) : null,
+                icon: Icon(Icons.delete_outline, color: colors.error),
+                label: Text(_tr('إزالة النقطة', 'Remove pin'), style: TextStyle(color: colors.error)),
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildHomeCard({
-    required String title,
-    required IconData icon,
-    required Color iconColor,
-    required String? governorate,
-    required double? latitude,
-    required double? longitude,
-    required bool isLoading,
-    required VoidCallback onCapture,
-    required VoidCallback onClear,
-    required ValueChanged<IraqGovernorate> onManualSelect,
-  }) {
-    final hasLocation =
-        governorate != null && latitude != null && longitude != null;
-
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              hasLocation ? Colors.green.shade50 : Colors.orange.shade50,
-              Colors.white,
-            ],
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  @override
+  Widget build(BuildContext context) {
+    final slots = widget.initialSlot == 2 ? const [2, 1] : const [1, 2];
+    return Scaffold(
+      appBar: CustomAppBar(title: _tr('مواقعي المحفوظة', 'Saved locations')),
+      body: _loading ? const Center(child: CircularProgressIndicator()) :
+        _store == null ? Center(child: Text(_tr('سجّل الدخول لإدارة مواقعك.', 'Sign in to manage your locations.'))) :
+        _loadFailed ? Center(child: TextButton.icon(onPressed: _load,
+          icon: const Icon(Icons.refresh), label: Text(_tr('تعذر التحميل — أعد المحاولة', 'Unable to load — try again')))) :
+        ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
-            // Title
-            Row(
-              children: [
-                Icon(icon, color: iconColor, size: 32),
-                const SizedBox(width: 12),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 20),
-
-            // Governorate Display
-            if (hasLocation)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.green.shade300, width: 2),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'المحافظة',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade600,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          governorate,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Icon(
-                      Icons.check_circle,
-                      color: Colors.green.shade600,
-                      size: 32,
-                    ),
-                  ],
-                ),
-              )
-            else
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.orange.shade100,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.location_off,
-                      color: Colors.orange.shade700,
-                      size: 24,
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      'لم يتم تعيين الموقع',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.orange.shade700,
-                      ),
-                    ),
-                  ],
-                ),
+            Card(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              elevation: 0,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Icon(Icons.lock_outline),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(_tr(
+                    'احفظ نقطتين مستقلتين للمنزل والعمل. لا تحتاج إلى عنوان شارع. تستطيع إرسال أي نقطة محفوظة في المحادثة حتى عندما تكون في مكان آخر.',
+                    'Save separate home and work pins. No street address required. You can share either pin in a chat even when you are somewhere else.'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSecondaryContainer))),
+                ]),
               ),
-
-            const SizedBox(height: 16),
-
-            // Manual governorate picker (no GPS needed)
-            DropdownButtonFormField<String>(
-              value: IraqGovernorates.arabicNames.contains(governorate)
-                  ? governorate
-                  : null,
-              decoration: InputDecoration(
-                labelText: 'اختر المحافظة يدوياً (بدون GPS)',
-                prefixIcon: const Icon(Icons.map_outlined),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                filled: true,
-                fillColor: Colors.white,
+            ),
+            if (_locations.localOnly)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(_tr('مزامنة الحساب غير متاحة حالياً؛ أي نقطة محلية تبقى على هذا الجهاز فقط. احفظها مجدداً عند توفر المزامنة.',
+                    'Account sync is unavailable; local pins stay on this device only. Save again when sync becomes available.'),
+                    style: Theme.of(context).textTheme.bodySmall),
               ),
-              items: IraqGovernorates.all
-                  .map(
-                    (g) => DropdownMenuItem<String>(
-                      value: g.nameArabic,
-                      child: Text(g.nameArabic),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (name) {
-                if (name == null) return;
-                final g = IraqGovernorates.findByArabicName(name);
-                if (g != null) onManualSelect(g);
-              },
-            ),
-
-            const SizedBox(height: 12),
-
-            // Buttons Row
-            Row(
-              children: [
-                // Capture Button
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: isLoading ? null : onCapture,
-                    icon: isLoading
-                        ? SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                Theme.of(context).primaryColor,
-                              ),
-                            ),
-                          )
-                        : const Icon(Icons.my_location),
-                    label: Text(
-                      isLoading ? 'جاري...' : 'استخدم موقعي',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(width: 12),
-
-                // Clear Button
-                if (hasLocation)
-                  SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: IconButton(
-                      onPressed: onClear,
-                      icon: Icon(
-                        Icons.close,
-                        color: Colors.red.shade600,
-                        size: 24,
-                      ),
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.red.shade50,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            const SizedBox(height: 8),
+            for (final slot in slots) ...[_pointCard(slot), const SizedBox(height: 12)],
           ],
         ),
-      ),
     );
   }
 }

@@ -93,6 +93,7 @@ async function deleteUserAuxiliaryData(userId) {
   await Promise.all([
     deleteQueryInBatches(txQuery),
     deleteUserNotificationsSubcollection(userId),
+    deleteQueryInBatches(admin.firestore().collection('users').doc(userId).collection('private_settings')),
   ]);
 }
 

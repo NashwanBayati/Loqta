@@ -9,6 +9,8 @@ import 'package:provider/provider.dart';
 import '../../../../core/constants/iraq_governorates.dart';
 import '../../../../core/models/service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/services/saved_location_store.dart';
+import '../../../../core/utils/public_listing_location.dart';
 import '../../../../core/widgets/publish_wizard.dart';
 
 /// The create and edit callers return success only after the actual operation
@@ -149,7 +151,16 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
     final injected = widget.locationResolver;
     if (injected != null) return injected(source);
     if (source == 'home1' || source == 'home2') {
-      final appUser = context.read<EnhancedAuthService>().appUser;
+      final auth = context.read<EnhancedAuthService>();
+      final appUser = auth.appUser;
+      try {
+        final uid = auth.user?.uid;
+        if (uid != null) {
+          final saved = await SavedLocationStore(uid).load();
+          final point = source == 'home1' ? saved.home : saved.work;
+          if (point != null) return (lat: point.latitude, lng: point.longitude);
+        }
+      } catch (_) {}
       return source == 'home1'
           ? (lat: appUser?.homeAddress1Lat, lng: appUser?.homeAddress1Lng)
           : (lat: appUser?.homeAddress2Lat, lng: appUser?.homeAddress2Lng);
@@ -313,8 +324,8 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
       hasCar: _hasCar,
       salary: _salaryByAgreement ? 'حسب الاتفاق' : _salaryController.text.trim(),
       locationSource: _locationSource,
-      locationLat: _locationLat,
-      locationLng: _locationLng,
+      locationLat: approximatePublicCoordinate(_locationLat, latitude: true),
+      locationLng: approximatePublicCoordinate(_locationLng, latitude: false),
       // Preserve the existing thumbnail only when the lead photo is unchanged.
       discoverThumbUrl: firstImageUnchanged ? existing?.discoverThumbUrl : null,
       postedAt: existing?.postedAt ?? DateTime.now(),
@@ -640,7 +651,7 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
             localizedIraqCity(_selectedCity ?? '', arabic: _arabic)),
           row('مصدر الموقع', 'Location source', _locationLabel(_locationSource)),
           row('الموقع', 'Location',
-            _hasLocation ? _tr('تم تحديده', 'Confirmed') : _tr('غير محدد', 'Not confirmed')),
+            _hasLocation ? _tr('موقع تقريبي للعامة', 'Approximate public location') : _tr('غير محدد', 'Not confirmed')),
         ]),
       ),
       const SizedBox(height: 8),

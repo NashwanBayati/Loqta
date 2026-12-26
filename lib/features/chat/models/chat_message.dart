@@ -83,6 +83,8 @@ class Chat {
   final String? productTitle;
   final String? productImageUrl;
   final Map<String, int> unreadCount;
+  final String? supportCategory, supportSubject;
+  bool get isSupport => supportCategory != null;
 
   Chat({
     required this.id,
@@ -99,6 +101,7 @@ class Chat {
     this.productTitle,
     this.productImageUrl,
     this.unreadCount = const {},
+    this.supportCategory, this.supportSubject,
   });
 
   Map<String, dynamic> toJson() => {
@@ -115,6 +118,9 @@ class Chat {
         'product_title': productTitle,
         'product_image_url': productImageUrl,
         'unread_count': unreadCount,
+        if (isSupport) 'chat_type': 'support',
+        if (supportCategory != null) 'support_category': supportCategory,
+        if (supportSubject != null) 'support_subject': supportSubject,
       };
 
   factory Chat.fromJson(String id, Map<String, dynamic> json) {
@@ -143,6 +149,8 @@ class Chat {
       productTitle: json['product_title'],
       productImageUrl: json['product_image_url'],
       unreadCount: unreadCount,
+      supportCategory: json['chat_type'] == 'support' ? json['support_category'] as String? : null,
+      supportSubject: json['chat_type'] == 'support' ? json['support_subject'] as String? : null,
     );
   }
 }

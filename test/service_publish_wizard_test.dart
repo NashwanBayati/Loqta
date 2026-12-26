@@ -102,7 +102,8 @@ void main() {
     expect(calls.single.title, 'Fixture repair');
     expect(calls.single.age, 35);
     expect(calls.single.experienceYears, 0);
-    expect(calls.single.locationLat, 33.3152);
+    expect(calls.single.locationLat, 33.3);
+    expect(calls.single.locationLng, 44.35);
     expect(calls.single.city, 'Baghdad');
     expect(tester.widget<FilledButton>(next).onPressed, isNull);
     await tester.tap(next, warnIfMissed: false);

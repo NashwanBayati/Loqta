@@ -5,6 +5,9 @@ import 'dart:io';
 
 import '../../../../core/providers/firebase_provider.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/services/whatsapp_contact_store.dart';
+import '../../../../core/utils/whatsapp_number.dart';
+import '../../../../core/widgets/whatsapp_contact_dialog.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
@@ -13,32 +16,104 @@ import '../../../../core/widgets/custom_text_field.dart';
 import '../../../../l10n/app_localizations.dart';
 
 class EditProfilePage extends StatefulWidget {
-  const EditProfilePage({Key? key}) : super(key: key);
+  final bool openWhatsApp, openAvatar;
+  const EditProfilePage({Key? key, this.openWhatsApp = false, this.openAvatar = false}) : super(key: key);
 
   @override
   State<EditProfilePage> createState() => _EditProfilePageState();
 }
 
 class _EditProfilePageState extends State<EditProfilePage> {
-  void _validateWhatsAppNumber(String value) {
-    // Remove spaces and dashes
-    final cleaned = value.replaceAll(RegExp(r'[^\d+]'), '');
-    if (cleaned.startsWith('+964') && cleaned.length >= 13) {
-      setState(() {
-        _hasWhatsApp = true;
-        _whatsAppValidationMsg = 'WhatsApp verfügbar';
-      });
-    } else {
-      setState(() {
-        _hasWhatsApp = false;
-        _whatsAppValidationMsg = 'Kein WhatsApp-Format (+964...)';
-      });
+  bool _hasWhatsApp = false;
+  bool _showPhoneNumber = false;
+  SavedWhatsAppContact? _whatsapp;
+  bool _whatsappBusy = false;
+  bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  String _tr(String ar, String en) => _ar ? ar : en;
+
+  Future<void> _loadWhatsAppContact() async {
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest) return;
+    try {
+      final result = await WhatsAppContactStore(uid).load();
+      if (mounted && context.read<EnhancedAuthService>().user?.uid == uid) {
+        setState(() => _whatsapp = result);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _editWhatsAppContact() async {
+    if (_whatsappBusy) return;
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest) return;
+    setState(() => _whatsappBusy = true);
+    try {
+      final old = auth.appUser?.hasWhatsApp == true
+          ? WhatsAppNumber.parse(auth.appUser?.phoneNumber ?? '') : null;
+      final choice = await showWhatsAppContactDialog(context,
+        initial: _whatsapp?.number ?? old,
+        localOnly: _whatsapp?.localOnly ?? false,
+        legacySuggestion: _whatsapp == null && old != null);
+      if (choice == null || !mounted || context.read<EnhancedAuthService>().user?.uid != uid) return;
+      final saved = await WhatsAppContactStore(uid).save(choice.number);
+      if (!mounted || context.read<EnhancedAuthService>().user?.uid != uid) return;
+      setState(() => _whatsapp = saved);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(saved.localOnly
+        ? _tr('تم الحفظ على هذا الجهاز فقط؛ المزامنة غير متاحة حالياً.', 'Saved on this device only; sync is unavailable.')
+        : _tr('تم حفظ رقم واتساب الخاص بحسابك.', 'Private WhatsApp number saved.'))));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _tr('تعذر حفظ الرقم.', 'Could not save number.'))));
+    } finally {
+      if (mounted) setState(() => _whatsappBusy = false);
     }
   }
 
-  bool _hasWhatsApp = false;
-  bool _showPhoneNumber = false;
-  String? _whatsAppValidationMsg;
+  Future<void> _removeWhatsAppContact() async {
+    final uid = context.read<EnhancedAuthService>().user?.uid;
+    if (_whatsappBusy || uid == null) return;
+    final approved = await showDialog<bool>(context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(_tr('حذف رقم واتساب؟', 'Remove WhatsApp contact?')),
+        content: Text(_tr('لن يُحذف أي رقم سبق أن شاركته في المحادثات.', 'Previously shared messages will not be deleted.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_tr('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(_tr('حذف', 'Remove'))),
+        ],
+      ));
+    if (approved != true || !mounted || context.read<EnhancedAuthService>().user?.uid != uid) return;
+    setState(() => _whatsappBusy = true);
+    try {
+      final removed = await WhatsAppContactStore(uid).remove();
+      if (!mounted) return;
+      setState(() => _whatsapp = null);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(removed
+        ? _tr('تم حذف الرقم من الحساب.', 'Contact removed from account.')
+        : _tr('تم حذفه على هذا الجهاز، وتعذر تأكيد الحذف من الحساب.', 'Removed locally; account removal could not be confirmed.'))));
+    } finally { if (mounted) setState(() => _whatsappBusy = false); }
+  }
+
+  Widget _whatsappTile() {
+    final value = _whatsapp;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        key: const Key('profile-whatsapp-contact'),
+        leading: const Icon(Icons.chat_outlined, color: Color(0xFF168B4E)),
+        title: Text(_tr('رقم واتساب الخاص بي', 'My private WhatsApp number')),
+        subtitle: Text(value == null
+          ? _tr('اختياري • للمشاركة في المحادثات فقط', 'Optional • for sharing in chats only')
+          : '${value.number.e164}${value.localOnly ? _tr(' • هذا الجهاز فقط', ' • this device only') : ''}'),
+        onTap: _whatsappBusy ? null : _editWhatsAppContact,
+        trailing: value == null ? const Icon(Icons.edit_outlined) :
+          IconButton(onPressed: _whatsappBusy ? null : _removeWhatsAppContact,
+            tooltip: _tr('حذف الرقم', 'Remove contact'), icon: const Icon(Icons.delete_outline)),
+      ),
+    );
+  }
+
   static const List<String> _profileAssetImages = [
     'assets/ProfilBild/foto1.png',
     'assets/ProfilBild/foto2.png',
@@ -126,6 +201,10 @@ class _EditProfilePageState extends State<EditProfilePage> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadCurrentProfile();
+      if (mounted && widget.openAvatar) _showProfileImagePicker();
+      _loadWhatsAppContact().then((_) {
+        if (mounted && widget.openWhatsApp) _editWhatsAppContact();
+      });
     });
   }
 
@@ -265,31 +344,9 @@ class _EditProfilePageState extends State<EditProfilePage> {
                 label: l10n.phoneNumber,
                 isRequired: false,
                 keyboardType: TextInputType.phone,
-                onChanged: (value) {
-                  _validateWhatsAppNumber(value);
-                },
               ),
-              if (_whatsAppValidationMsg != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, left: 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _hasWhatsApp ? Icons.check_circle : Icons.cancel,
-                        color: _hasWhatsApp ? Colors.green : Colors.red,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        _whatsAppValidationMsg!,
-                        style: TextStyle(
-                          color: _hasWhatsApp ? Colors.green : Colors.red,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              const SizedBox(height: 12),
+              _whatsappTile(),
               const SizedBox(height: 8),
               Row(
                 children: [

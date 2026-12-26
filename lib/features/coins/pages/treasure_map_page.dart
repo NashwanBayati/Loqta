@@ -1,3 +1,4 @@
+import '../../../core/services/saved_location_store.dart';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -116,6 +117,11 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
     final uid = widget.userId;
     final userSnap = await db.collection('users').doc(uid).get();
     final user = userSnap.data() ?? <String, dynamic>{};
+    bool hasPrivateLocation = false;
+    try {
+      final points = await SavedLocationStore(uid).load();
+      hasPrivateLocation = points.home?.isValid == true || points.work?.isValid == true;
+    } catch (_) {}
 
     Future<int> count(Query<Map<String, dynamic>> q) async {
       try {
@@ -152,7 +158,7 @@ class _TreasureMapPageState extends State<TreasureMapPage> {
     final done = <String, bool>{
       'name': name.isNotEmpty && name != 'User',
       'governorate':
-          ((user['homeGovernorate1'] as String?)?.trim().isNotEmpty ?? false),
+          hasPrivateLocation || ((user['homeGovernorate1'] as String?)?.trim().isNotEmpty ?? false),
       'photo':
           ((user['profileImageUrl'] as String?)?.trim().isNotEmpty ?? false),
       'first_product': products >= 1,

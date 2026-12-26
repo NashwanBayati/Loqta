@@ -76,3 +76,33 @@ test('admin may extend and remove; deleted source prevents extension but cleanup
   await assertSucceeds(deleteDoc(ref(admin,'service_s')));
   assert.equal((await getDoc(ref(admin,'product_p'))).exists(),false);
 });
+test('private contacts and locations are owner-only; invalid values rejected',async()=>{
+  const owner=db('owner'), other=db('admin'), guest=env.unauthenticatedContext().firestore();
+  const anon=env.authenticatedContext('owner',{firebase:{sign_in_provider:'anonymous'}}).firestore();
+  const contact=(d)=>doc(d,'users/owner/private_settings/whatsapp');
+  const locations=(d)=>doc(d,'users/owner/private_settings/locations');
+  const {serverTimestamp}=await import('firebase/firestore');
+  const contactData={phoneE164:'+9647000000000',region:'IQ',updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(contact(owner),contactData));
+  await assertSucceeds(getDoc(contact(owner)));
+  for(const d of [other,guest,anon]){
+    await assertFails(getDoc(contact(d)));
+    await assertFails(setDoc(contact(d),contactData));
+    await assertFails(deleteDoc(contact(d)));
+  }
+  await assertFails(setDoc(contact(owner),{...contactData,phoneE164:'07000000000'}));
+  await assertFails(setDoc(contact(owner),{...contactData,loginPhone:'PRIVATE'}));
+  const point={governorate:'Baghdad',latitude:33.3152,longitude:44.3661};
+  const loc={home:point,work:null,updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(locations(owner),loc));
+  for(const d of [other,guest,anon]){
+    await assertFails(getDoc(locations(d)));
+    await assertFails(setDoc(locations(d),loc));
+    await assertFails(deleteDoc(locations(d)));
+  }
+  await assertFails(setDoc(locations(owner),{...loc,home:{...point,latitude:999}}));
+  await assertFails(setDoc(locations(owner),{...loc,home:{...point,street:'PRIVATE'}}));
+  await assertSucceeds(updateDoc(locations(owner),{home:null,updatedAt:serverTimestamp()}));
+  await assertSucceeds(deleteDoc(contact(owner)));
+  await assertSucceeds(deleteDoc(locations(owner)));
+});

@@ -21,18 +21,9 @@ service cloud.firestore {
 
     function isChatParticipant(chatData) {
       return isSignedIn() && (
-        (
-          chatData.participant_ids is list &&
-          request.auth.uid in chatData.participant_ids
-        ) ||
-        (
-          chatData.participant_id_1 is string &&
-          chatData.participant_id_1 == request.auth.uid
-        ) ||
-        (
-          chatData.participant_id_2 is string &&
-          chatData.participant_id_2 == request.auth.uid
-        )
+        request.auth.uid in chatData.get('participant_ids', []) ||
+        request.auth.uid == chatData.get('participant_id_1', '') ||
+        request.auth.uid == chatData.get('participant_id_2', '')
       );
     }
 
@@ -44,6 +35,45 @@ service cloud.firestore {
       allow update: if isAdmin() ||
         (isOwnUser(userId) && request.resource.data.isAdmin == resource.data.isAdmin);
       allow delete: if isAdmin();
+
+      // An explicitly saved WhatsApp contact must not enter the readable user profile.
+      match /private_settings/whatsapp {
+        allow get, delete: if isOwnUser(userId) &&
+          request.auth.token.firebase.sign_in_provider != 'anonymous';
+        allow create, update: if isOwnUser(userId) &&
+          request.auth.token.firebase.sign_in_provider != 'anonymous' &&
+          request.resource.data.keys().hasAll(['phoneE164', 'region', 'updatedAt']) &&
+          request.resource.data.keys().hasOnly(['phoneE164', 'region', 'updatedAt']) &&
+          request.resource.data.phoneE164 is string &&
+          request.resource.data.phoneE164.matches('^[+][1-9][0-9]{6,14}$') &&
+          request.resource.data.region is string &&
+          request.resource.data.region.matches('^[A-Z]{2}$') &&
+          request.resource.data.updatedAt == request.time;
+      }
+
+      // Only the owner may retrieve a private, explicitly selected GPS point.
+      function validPrivateLocation(point) {
+        return point == null || (
+          point is map &&
+          point.keys().hasAll(['governorate', 'latitude', 'longitude']) &&
+          point.keys().hasOnly(['governorate', 'latitude', 'longitude']) &&
+          point.governorate is string && point.governorate.size() > 0 &&
+          point.governorate.size() <= 100 &&
+          point.latitude is number && point.latitude >= -90 && point.latitude <= 90 &&
+          point.longitude is number && point.longitude >= -180 && point.longitude <= 180
+        );
+      }
+      match /private_settings/locations {
+        allow get, delete: if isOwnUser(userId) &&
+          request.auth.token.firebase.sign_in_provider != 'anonymous';
+        allow create, update: if isOwnUser(userId) &&
+          request.auth.token.firebase.sign_in_provider != 'anonymous' &&
+          request.resource.data.keys().hasAll(['home', 'work', 'updatedAt']) &&
+          request.resource.data.keys().hasOnly(['home', 'work', 'updatedAt']) &&
+          validPrivateLocation(request.resource.data.home) &&
+          validPrivateLocation(request.resource.data.work) &&
+          request.resource.data.updatedAt == request.time;
+      }
 
       match /notifications/{notificationId} {
         allow read, write: if isOwnUser(userId);
@@ -141,12 +171,131 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
+    // New support messages are available to signed-in, non-anonymous users.
+    function supportSignedIn() {
+      return isSignedIn() &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    // One opt-in inbox. A different administrator must not silently overwrite it.
+    function validSupportConfig(data) {
+      return data.keys().hasOnly(['admin_uid', 'updated_at']) &&
+        data.keys().hasAll(['admin_uid', 'updated_at']) &&
+        data.admin_uid == request.auth.uid &&
+        data.updated_at == request.time;
+    }
+
+    match /support_config/contact {
+      allow get: if supportSignedIn();
+      allow list: if false;
+      allow create: if supportSignedIn() && isAdmin() &&
+        validSupportConfig(request.resource.data);
+      allow update: if supportSignedIn() && isAdmin() &&
+        resource.data.admin_uid == request.auth.uid &&
+        validSupportConfig(request.resource.data);
+      allow delete: if supportSignedIn() && isAdmin() &&
+        resource.data.admin_uid == request.auth.uid;
+    }
+
+    function supportFields() {
+      return ['chat_type', 'support_category', 'support_subject',
+        'support_receiver_uid', 'support_requester_uid'];
+    }
+
+    function regularChat(chatId, data) {
+      return !chatId.matches('^support_.*') &&
+        !data.keys().hasAny(supportFields());
+    }
+
+    function validFirstSupportMessage(chatId, senderUid, message) {
+      return message.keys().hasOnly(['chat_id', 'sender_id', 'sender_name',
+        'sender_avatar', 'text', 'timestamp', 'is_location', 'is_image', 'image_paths']) &&
+        message.keys().hasAll(['chat_id', 'sender_id', 'sender_name', 'sender_avatar',
+          'text', 'timestamp', 'is_location', 'is_image', 'image_paths']) &&
+        message.chat_id == chatId && message.sender_id == senderUid &&
+        message.sender_name is string && message.sender_name.size() > 0 &&
+        message.sender_name.size() <= 120 &&
+        (message.sender_avatar == null ||
+          (message.sender_avatar is string && message.sender_avatar.size() <= 2048)) &&
+        message.text is string && message.text.size() > 0 &&
+        message.text.size() <= 2000 &&
+        message.timestamp == request.time &&
+        message.is_location == false && message.is_image == false &&
+        message.image_paths == [];
+    }
+
+    function validSupportChat(chatId, data) {
+      let target = get(/databases/$(database)/documents/support_config/contact).data.admin_uid;
+      return supportSignedIn() && chatId.matches('^support_[A-Za-z0-9]{20}$') &&
+        target is string && target != request.auth.uid &&
+        get(/databases/$(database)/documents/users/$(target)).data.isAdmin == true &&
+        data.keys().hasAll(supportFields()) &&
+        data.keys().hasOnly(['chat_type', 'support_category', 'support_subject',
+          'support_receiver_uid', 'support_requester_uid',
+          'participant_id_1', 'participant_name_1', 'participant_avatar_1',
+          'participant_id_2', 'participant_name_2', 'participant_avatar_2',
+          'participant_ids', 'last_message', 'last_message_time', 'created_at',
+          'is_location_message', 'product_id', 'product_title', 'product_image_url',
+          'unread_count']) &&
+        data.chat_type == 'support' &&
+        data.support_category in ['complaint', 'suggestion', 'support'] &&
+        data.support_subject is string && data.support_subject.size() > 0 &&
+        data.support_subject.size() <= 120 &&
+        data.support_receiver_uid == target &&
+        data.support_requester_uid == request.auth.uid &&
+        data.participant_id_1 == request.auth.uid && data.participant_id_2 == target &&
+        data.participant_ids == [request.auth.uid, target] &&
+        data.participant_name_1 is string && data.participant_name_1.size() > 0 &&
+        data.participant_name_1.size() <= 120 &&
+        (data.participant_avatar_1 == null ||
+          (data.participant_avatar_1 is string && data.participant_avatar_1.size() <= 2048)) &&
+        data.participant_name_2 == 'إدارة لگطة' &&
+        data.participant_avatar_2 == null &&
+        data.product_id == '' && data.product_title == data.support_subject &&
+        data.product_image_url == null && data.is_location_message == false &&
+        data.last_message == 'طلب جديد للإدارة' &&
+        data.created_at == request.time && data.last_message_time == request.time &&
+        data.unread_count.keys().hasOnly([request.auth.uid, target]) &&
+        data.unread_count[request.auth.uid] == 0 && data.unread_count[target] == 1 &&
+        validFirstSupportMessage(chatId, request.auth.uid,
+          getAfter(/databases/$(database)/documents/chats/$(chatId)/messages/initial).data);
+    }
+
+    function membershipUnchanged(before, after) {
+      return !after.diff(before).affectedKeys().hasAny(['participant_id_1','participant_id_2']) &&
+        (
+          !after.diff(before).affectedKeys().hasAny(['participant_ids']) ||
+          (
+            before.get('participant_ids', null) == null &&
+            before.get('participant_id_1', '') is string &&
+            before.get('participant_id_2', '') is string &&
+            after.participant_ids == [before.participant_id_1, before.participant_id_2]
+          )
+        );
+    }
+
     match /chats/{chatId} {
-      allow list: if isSignedIn();
-      // resource may be null when doc doesn't exist yet (e.g. first getOrCreateChat call)
+      // Existing per-user queries (arrayContains, participant_id_1 / _2) are
+      // supported. Collection-wide list access would disclose support subjects.
+      allow list: if isChatParticipant(resource.data);
       allow get: if isSignedIn() && (resource == null || isChatParticipant(resource.data));
-      allow create: if isSignedIn() && isChatParticipant(request.resource.data);
-      allow update, delete: if isChatParticipant(resource.data);
+
+      allow create: if (
+        regularChat(chatId, request.resource.data) &&
+        isChatParticipant(request.resource.data)
+      ) || validSupportChat(chatId, request.resource.data);
+
+      allow update: if isChatParticipant(resource.data) &&
+        membershipUnchanged(resource.data, request.resource.data) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(supportFields()) &&
+        (
+          resource.data.get('chat_type', '') != 'support' ||
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'product_id', 'product_title', 'product_image_url',
+            'participant_name_2', 'participant_avatar_2'
+          ])
+        );
+      allow delete: if isChatParticipant(resource.data);
 
       match /messages/{messageId} {
         allow read: if isChatParticipant(
@@ -154,8 +303,19 @@ service cloud.firestore {
         );
         allow create: if isSignedIn() &&
           request.resource.data.sender_id == request.auth.uid &&
-          isChatParticipant(
-            get(/databases/$(database)/documents/chats/$(chatId)).data
+          (
+            (exists(/databases/$(database)/documents/chats/$(chatId)) &&
+              isChatParticipant(
+                get(/databases/$(database)/documents/chats/$(chatId)).data
+              )) ||
+            (
+              messageId == 'initial' && chatId.matches('^support_[A-Za-z0-9]{20}$') &&
+              supportSignedIn() &&
+              !exists(/databases/$(database)/documents/chats/$(chatId)) &&
+              getAfter(/databases/$(database)/documents/chats/$(chatId)).data.get('chat_type', '') == 'support' &&
+              getAfter(/databases/$(database)/documents/chats/$(chatId)).data.support_requester_uid == request.auth.uid &&
+              validFirstSupportMessage(chatId, request.auth.uid, request.resource.data)
+            )
           );
         allow update, delete: if false;
       }

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../models/chat_message.dart';
 import '../constants/chat_constants.dart';
 
@@ -387,12 +388,12 @@ class ChatService {
         ChatConstants.isLocation: false,
         ChatConstants.isImage: false,
         ChatConstants.imagePaths: const <String>[],
-        'receiverId': receiverId, // Für Push Notification
+        if (chatData['chat_type'] != 'support') 'receiverId': receiverId,
       });
 
       // Update last message in chat and increment unread count for receiver
       final updates = {
-        ChatConstants.lastMessage: text,
+        ChatConstants.lastMessage: chatData['chat_type'] == 'support' ? 'رسالة دعم جديدة' : text,
         ChatConstants.lastMessageTime: timestamp,
         ChatConstants.isLocationMessage: false,
       };
@@ -412,116 +413,95 @@ class ChatService {
     }
   }
 
-  /// Send location message with GPS coordinates
-  ///
-  /// Requests location permission if needed, gets current position,
-  /// and sends it as a message with coordinates.
+  /// Share a resolved, user-confirmed location. Coordinates never go into
+  /// chat summaries or push previews. A single atomic batch prevents a
+  /// successful message write followed by a failed unread/summary update.
   Future<void> sendLocationMessage({
     required String chatId,
     required String senderId,
     required String senderName,
     required String? senderAvatar,
     required String locationName,
-    double? latitude,
-    double? longitude,
+    required double latitude,
+    required double longitude,
   }) async {
-    try {
-      double resolvedLat;
-      double resolvedLng;
-
-      if (latitude != null && longitude != null) {
-        resolvedLat = latitude;
-        resolvedLng = longitude;
-      } else {
-        // Request location permission when no explicit coordinates are provided.
-        LocationPermission permission = await Geolocator.checkPermission();
-
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-          if (permission == LocationPermission.denied) {
-            throw Exception(ChatConstants.locationPermissionDenied);
-          }
-        }
-
-        if (permission == LocationPermission.deniedForever) {
-          throw Exception(ChatConstants.locationPermissionDeniedForever);
-        }
-
-        // Aktuellen Standort holen, falls locationName == 'Aktueller Standort'
-        if (locationName == 'Aktueller Standort') {
-          final position = await Geolocator.getCurrentPosition(
-              desiredAccuracy: LocationAccuracy.high);
-          resolvedLat = position.latitude;
-          resolvedLng = position.longitude;
-        } else {
-          throw Exception('Keine Standortdaten verfügbar');
-        }
-      }
-
-      final timestamp = DateTime.now();
-
-      // Get chat document to find the receiver
-      final chatDoc = await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .get();
-
-      final chatData = chatDoc.data();
-      if (chatData == null) {
-        throw Exception('Chat not found');
-      }
-
-      // Ensure chat has required fields (participant_ids, unread_count, product_id)
-      await _ensureChatFields(chatId, chatData);
-
-      // Find the receiver (the other participant)
-      final participantIds =
-          (chatData[ChatConstants.participantIds] as List<dynamic>?) ?? [];
-      final receiverId = participantIds.firstWhere(
-        (id) => id != senderId,
-        orElse: () => null,
-      );
-
-      await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .collection(ChatConstants.messagesCollection)
-          .add({
-        ChatConstants.chatId: chatId,
-        ChatConstants.senderId: senderId,
-        ChatConstants.senderName: senderName,
-        ChatConstants.senderAvatar: senderAvatar,
-        ChatConstants.text: _buildMapsUrl(resolvedLat, resolvedLng),
-        ChatConstants.latitude: resolvedLat,
-        ChatConstants.longitude: resolvedLng,
-        ChatConstants.locationName: locationName,
-        ChatConstants.timestamp: timestamp,
-        ChatConstants.isLocation: true,
-        ChatConstants.isImage: false,
-        ChatConstants.imagePaths: const <String>[],
-      });
-
-      // Update last message in chat and increment unread count for receiver
-      final updates = {
-        ChatConstants.lastMessage:
-            '${ChatConstants.locationMessagePrefix}$locationName',
-        ChatConstants.lastMessageTime: timestamp,
-        ChatConstants.isLocationMessage: true,
-      };
-
-      // Increment unread count for receiver
-      if (receiverId != null) {
-        updates['${ChatConstants.unreadCount}.$receiverId'] =
-            FieldValue.increment(1);
-      }
-
-      await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .update(updates);
-    } catch (e) {
-      throw Exception('${ChatConstants.sendLocationError}: $e');
+    if (!latitude.isFinite || !longitude.isFinite ||
+        latitude.abs() > 90 || longitude.abs() > 180) {
+      throw ArgumentError('Invalid location');
     }
+    await _sendPrivateShare(
+      chatId: chatId, senderId: senderId, senderName: senderName,
+      senderAvatar: senderAvatar,
+      text: _buildMapsUrl(latitude, longitude),
+      summary: '📍 موقع مشترك',
+      location: {ChatConstants.latitude: latitude,
+        ChatConstants.longitude: longitude, ChatConstants.locationName: locationName},
+    );
+  }
+
+  /// Send a digits-only WhatsApp action to the chat participant. The legacy
+  /// push trigger copies raw text; omit receiverId for sensitive shares so
+  /// a phone number never appears on a lock screen.
+  Future<void> sendWhatsAppMessage({
+    required String chatId,
+    required String senderId,
+    required String senderName,
+    required String? senderAvatar,
+    required String link,
+  }) async {
+    if (!RegExp(r'^https://wa\.me/[1-9][0-9]{6,14}$').hasMatch(link)) {
+      throw ArgumentError('Invalid WhatsApp link');
+    }
+    await _sendPrivateShare(
+      chatId: chatId, senderId: senderId, senderName: senderName,
+      senderAvatar: senderAvatar, text: link, summary: 'واتساب',
+    );
+  }
+
+  Future<void> _sendPrivateShare({
+    required String chatId,
+    required String senderId,
+    required String senderName,
+    required String? senderAvatar,
+    required String text,
+    required String summary,
+    Map<String, dynamic>? location,
+  }) async {
+    final chatRef = _firestore.collection(ChatConstants.chatsCollection).doc(chatId);
+    final chatData = (await chatRef.get()).data();
+    if (chatData == null) throw StateError('Chat not found');
+    var participants = (chatData[ChatConstants.participantIds] as List<dynamic>? ?? [])
+        .whereType<String>().toSet();
+    if (participants.isEmpty) {
+      participants = [chatData[ChatConstants.participantId1], chatData[ChatConstants.participantId2]]
+          .whereType<String>().toSet();
+    }
+    if (participants.length != 2 || !participants.contains(senderId)) {
+      throw StateError('Invalid chat participants');
+    }
+    final receiver = participants.firstWhere((id) => id != senderId);
+    await _ensureChatFields(chatId, chatData);
+    final timestamp = DateTime.now();
+    final batch = _firestore.batch();
+    batch.set(chatRef.collection(ChatConstants.messagesCollection).doc(), {
+      ChatConstants.chatId: chatId,
+      ChatConstants.senderId: senderId,
+      ChatConstants.senderName: senderName,
+      ChatConstants.senderAvatar: senderAvatar,
+      ChatConstants.text: text,
+      ChatConstants.timestamp: timestamp,
+      ChatConstants.isLocation: location != null,
+      ChatConstants.isImage: false,
+      ChatConstants.imagePaths: const <String>[],
+      if (location != null) ...location,
+    });
+    batch.update(chatRef, {
+      ChatConstants.lastMessage: summary,
+      ChatConstants.lastMessageTime: timestamp,
+      ChatConstants.isLocationMessage: location != null,
+      '${ChatConstants.unreadCount}.$receiver': FieldValue.increment(1),
+    });
+    await batch.commit();
   }
 
   String _buildMapsUrl(double latitude, double longitude) {
@@ -662,14 +642,24 @@ class ChatService {
     await chatRef.delete();
   }
 
+  Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _linkedChatsForCurrentUser(String productId) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || productId.trim().isEmpty) return [];
+    final base = _firestore.collection(ChatConstants.chatsCollection);
+    final queries = await Future.wait([
+      base.where(ChatConstants.participantIds, arrayContains: uid).get(),
+      base.where(ChatConstants.participantId1, isEqualTo: uid).get(),
+      base.where(ChatConstants.participantId2, isEqualTo: uid).get(),
+    ]);
+    return {for (final q in queries) for (final doc in q.docs) doc.id: doc}.values
+        .where((doc) => doc.data()[ChatConstants.productId] == productId).toList();
+  }
+
   /// Delete all chats linked to a product and their message history.
   Future<void> deleteChatsForProduct(String productId) async {
-    final linkedChats = await _firestore
-        .collection(ChatConstants.chatsCollection)
-        .where(ChatConstants.productId, isEqualTo: productId)
-        .get();
+    final linkedChats = await _linkedChatsForCurrentUser(productId);
 
-    for (final chatDoc in linkedChats.docs) {
+    for (final chatDoc in linkedChats) {
       await _deleteMessagesSubcollection(chatDoc.reference);
       await chatDoc.reference.delete();
     }
@@ -680,19 +670,16 @@ class ChatService {
     String productId, {
     Duration delay = const Duration(days: 7),
   }) async {
-    final linkedChats = await _firestore
-        .collection(ChatConstants.chatsCollection)
-        .where(ChatConstants.productId, isEqualTo: productId)
-        .get();
+    final linkedChats = await _linkedChatsForCurrentUser(productId);
 
-    if (linkedChats.docs.isEmpty) {
+    if (linkedChats.isEmpty) {
       return;
     }
 
     final deleteAfter = Timestamp.fromDate(DateTime.now().add(delay));
     final batch = _firestore.batch();
 
-    for (final chatDoc in linkedChats.docs) {
+    for (final chatDoc in linkedChats) {
       batch.update(chatDoc.reference, {
         ChatConstants.linkedListingDeleted: true,
         ChatConstants.chatDeleteScheduledAt: FieldValue.serverTimestamp(),
