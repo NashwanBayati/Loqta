@@ -17,18 +17,38 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import json, os, re, urllib.request, urllib.error
-          token = os.environ.get("CLOUDFLARE_API_TOKEN")
-          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          raw_token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+          raw_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          token, account = raw_token.strip(), raw_account.strip()
           if not token or not re.fullmatch(r"[a-fA-F0-9]{32}", account):
               raise SystemExit("Cloudflare Actions secrets are missing or invalid.")
-          url = f"https://api.cloudflare.com/client/v4/accounts/{account}/pages/projects/loqta-site"
-          try:
-              with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + token}), timeout=20) as res:
-                  data = json.load(res)
-          except urllib.error.HTTPError as error:
-              raise SystemExit(f"Cloudflare project verification failed: HTTP {error.code}")
-          project = data.get("result") or {}
-          if not data.get("success") or project.get("name") != "loqta-site" or project.get("subdomain") != "loqta-site.pages.dev" or project.get("production_branch") != "main":
+          if token.lower().startswith("bearer "):
+              raise SystemExit("The secret must be the token alone, not the Bearer header.")
+          print("Secrets are present. Surrounding whitespace detected:", (token != raw_token or account != raw_account))
+          def get(label, path):
+              url = "https://api.cloudflare.com/client/v4" + path
+              req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json", "User-Agent": "LOQTA GitHub Actions connection check"})
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as res:
+                      data = json.load(res)
+                      code = res.status
+              except urllib.error.HTTPError as error:
+                  code = error.code
+                  try:
+                      data = json.load(error)
+                  except (ValueError, TypeError):
+                      data = {}
+              codes = [item.get("code") for item in data.get("errors", []) if isinstance(item, dict) and isinstance(item.get("code"), int)]
+              print(label, "HTTP", code, "Cloudflare numeric errors", codes, "success", data.get("success") is True)
+              return data
+          project_response = get("Project", f"/accounts/{account}/pages/projects/loqta-site")
+          project = project_response.get("result") or {}
+          if not project_response.get("success"):
+              u = get("User-token verification", "/user/tokens/verify")
+              a = get("Account-token verification", f"/accounts/{account}/tokens/verify")
+              print("Active token:", any(x.get("success") and (x.get("result") or {}).get("status") == "active" for x in (u,a)))
+              raise SystemExit("Cloudflare project verification failed; no write attempted.")
+          if project.get("name") != "loqta-site" or project.get("subdomain") != "loqta-site.pages.dev" or project.get("production_branch") != "main":
               raise SystemExit("The expected Cloudflare LOQTA project and production branch were not verified.")
           print("Verified loqta-site.pages.dev and main production branch. Read-only request succeeded; no deployment or configuration changed.")
           PY
