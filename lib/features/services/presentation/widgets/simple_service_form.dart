@@ -1,169 +1,219 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-import 'dart:io';
-import '../../../../core/theme/app_colors.dart';
+
 import '../../../../core/models/service.dart';
+import '../../../../core/models/service_cv_data.dart';
+import '../../../../core/models/listing_publish_model.dart';
 import '../../../../core/constants/iraq_governorates.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
+import '../../../../core/widgets/guided_listing_scaffold.dart';
+import '../../../../core/widgets/listing_photos_editor.dart';
 
 class SimpleServiceForm extends StatefulWidget {
-  final Function(Service) onSubmit;
-  final Service? initialService;
-
   const SimpleServiceForm({
-    Key? key,
+    super.key,
     required this.onSubmit,
     this.initialService,
-  }) : super(key: key);
-
+    this.draftId,
+  });
+  final Future<bool> Function(Service) onSubmit;
+  final Service? initialService;
+  final String? draftId;
   @override
   State<SimpleServiceForm> createState() => _SimpleServiceFormState();
 }
 
 class _SimpleServiceFormState extends State<SimpleServiceForm> {
-  static const Color _accentColor = Color(0xFFFF7A1A);
-  final _formKey = GlobalKey<FormState>();
-  final _titleController = TextEditingController();
-  final _descriptionController = TextEditingController();
-  final _nameController = TextEditingController();
-  final _ageController = TextEditingController();
-  final _experienceController = TextEditingController();
-  final _contactController = TextEditingController();
-  final _salaryController = TextEditingController();
-
-  List<String> _selectedImagePaths = [];
-  bool _hasTeam = false;
-  bool _hasCar = false;
-  bool _salaryByAgreement = false;
-  String? _selectedCity;
-  final ImagePicker _picker = ImagePicker();
-
-  bool get _isEditMode => widget.initialService != null;
+  final _form = GlobalKey<FormState>();
+  final _title = TextEditingController();
+  final _description = TextEditingController();
+  final _name = TextEditingController();
+  final _experience = TextEditingController();
+  final _salary = TextEditingController();
+  List<ListingPhoto> _photos = [];
+  bool _photosBusy = false,
+      _byAgreement = true,
+      _hasTeam = false,
+      _hasCar = false,
+      _suggestedName = false;
+  String? _city, _category;
+  String? _currency = 'IQD';
+  late final String _draftId;
+  String? _submittedFingerprint;
+  bool get _editing => widget.initialService != null;
+  bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  String _tr(String ar, String en) => _ar ? ar : en;
+  Map<String, String> get _cities => {
+    for (final g in IraqGovernorates.all)
+      g.nameEnglish: _ar ? g.nameArabic : g.nameEnglish,
+  };
+  Map<String, String> get _categories {
+    const english = {
+      'الحرفية': 'Crafts',
+      'الكهرباء': 'Electrical',
+      'السباحة': 'Plumbing',
+      'النقل': 'Transport',
+      'التنظيف': 'Cleaning',
+      'خدمات تقنية': 'Technology',
+      'التصميم': 'Design',
+      'الإصلاح': 'Repairs',
+      'أعمال البناء': 'Construction',
+      'أعمال الحدائق': 'Gardening',
+    };
+    return {
+      for (final key in serviceCategories.keys)
+        key: (_ar
+            ? (key == 'السباحة' ? 'السباكة' : key)
+            : (english[key] ?? key)),
+      if (_category != null && !serviceCategories.containsKey(_category))
+        _category!: _category!,
+    };
+  }
 
   @override
   void initState() {
     super.initState();
-    final s = widget.initialService;
-    if (s == null) return;
+    final existing = widget.initialService;
+    _draftId = existing?.id ?? widget.draftId ?? '';
+    if (existing == null) return;
+    _title.text = existing.title;
+    _description.text = existing.description;
+    _name.text = existing.name;
+    _experience.text = existing.experienceYears > 0
+        ? existing.experienceYears.toString()
+        : '';
+    _category = existing.categoryId;
+    _city = IraqGovernorates.all
+        .where(
+          (g) =>
+              g.nameEnglish.toLowerCase() == existing.city.toLowerCase() ||
+              g.nameArabic == existing.city,
+        )
+        .firstOrNull
+        ?.nameEnglish;
+    final parsed = parseServiceSalary(existing.salary);
+    _salary.text = parsed.amount;
+    _currency = parsed.currency;
+    _byAgreement = parsed.negotiated;
+    _hasTeam = existing.hasTeam;
+    _hasCar = existing.hasCar;
+    _photos = existing.images
+        .take(3)
+        .where((url) => url.startsWith('http'))
+        .map((url) => ListingPhoto(url))
+        .toList();
+  }
 
-    _titleController.text = s.title;
-    _descriptionController.text = s.description;
-    _nameController.text = s.name;
-    _ageController.text = s.age > 0 ? s.age.toString() : '';
-    _experienceController.text =
-        s.experienceYears > 0 ? s.experienceYears.toString() : '';
-    _contactController.text = s.contact;
-    _salaryByAgreement = s.salary.trim() == 'حسب الاتفاق';
-    _salaryController.text = _salaryByAgreement ? '' : s.salary;
-
-    _selectedImagePaths = List<String>.from(s.images);
-    _hasTeam = s.hasTeam;
-    _hasCar = s.hasCar;
-    _selectedCity = s.city.isNotEmpty ? s.city : null;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_editing && !_suggestedName) {
+      final auth = context.read<EnhancedAuthService>();
+      final display = (auth.appUser?.name ?? auth.user?.displayName ?? '')
+          .trim();
+      if (_name.text.isEmpty && display.isNotEmpty) _name.text = display;
+      _suggestedName = true;
+    }
   }
 
   @override
   void dispose() {
-    _titleController.dispose();
-    _descriptionController.dispose();
-    _nameController.dispose();
-    _ageController.dispose();
-    _experienceController.dispose();
-    _contactController.dispose();
-    _salaryController.dispose();
+    for (final c in [_title, _description, _name, _experience, _salary]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
-  Future<void> _pickImages() async {
-    try {
-      if (_selectedImagePaths.length >= 3) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('الحد الأقصى 3 صور فقط')),
+  bool _hasChanges() =>
+      _editing ||
+      _title.text.trim().isNotEmpty ||
+      _description.text.trim().isNotEmpty ||
+      _experience.text.trim().isNotEmpty ||
+      _salary.text.trim().isNotEmpty ||
+      _photos.isNotEmpty ||
+      _city != null ||
+      _category != null ||
+      _hasTeam ||
+      _hasCar ||
+      !_byAgreement;
+  void _message(String ar, String en) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(_tr(ar, en))));
+  bool _validate() {
+    if (_photosBusy) {
+      _message(
+        'انتظر حتى تكتمل معاينة الصور.',
+        'Wait for the photo selection.',
+      );
+      return false;
+    }
+    return _form.currentState?.validate() ?? false;
+  }
+
+  String _salaryValue() => _byAgreement
+      ? 'حسب الاتفاق'
+      : listingPriceLabel(
+          listingPrice(_salary.text, _currency ?? '')!,
+          _currency!,
         );
-        return;
-      }
-
-      final remaining = 3 - _selectedImagePaths.length;
-      final List<XFile> images = await _picker.pickMultiImage(
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 80,
+  int _years() =>
+      int.tryParse(normalizeListingDigits(_experience.text.trim())) ?? 0;
+  Future<bool> _publish() async {
+    final auth = context.read<EnhancedAuthService>();
+    final user = auth.user;
+    if (user == null ||
+        user.isAnonymous ||
+        auth.isGuest ||
+        (_editing && widget.initialService!.ownerId != user.uid)) {
+      _message(
+        'لا يمكن نشر هذا الإعلان دون تسجيل الدخول بصاحب الحساب.',
+        'Sign in as the listing owner to publish.',
       );
-
-      if (images.isNotEmpty) {
-        setState(() {
-          _selectedImagePaths.addAll(
-            images.take(remaining).map((e) => e.path),
-          );
-        });
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('خطأ في تحميل الصور: $e')),
-      );
+      return false;
     }
-  }
-
-  Future<void> _pickImageFromCamera() async {
-    try {
-      if (_selectedImagePaths.length >= 3) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('الحد الأقصى 3 صور فقط')),
-        );
-        return;
-      }
-
-      final XFile? image = await _picker.pickImage(
-        source: ImageSource.camera,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 80,
+    if (_draftId.isEmpty ||
+        _city == null ||
+        _category == null ||
+        (!_byAgreement && listingPrice(_salary.text, _currency ?? '') == null))
+      return false;
+    final salary = _salaryValue();
+    final signature = jsonEncode([
+      _title.text.trim(),
+      _description.text.trim(),
+      _name.text.trim(),
+      _city,
+      _category,
+      salary,
+      _years(),
+      _hasTeam,
+      _hasCar,
+      _photos.map((p) => p.path).toList(),
+    ]);
+    if (!_editing &&
+        _submittedFingerprint != null &&
+        signature != _submittedFingerprint) {
+      _message(
+        'نتيجة المحاولة السابقة غير مؤكدة. راجع إعلاناتك قبل تغيير مسودة النشر.',
+        'The previous attempt is unconfirmed. Check your listings before changing this draft.',
       );
-
-      if (image != null) {
-        setState(() {
-          _selectedImagePaths.add(image.path);
-        });
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('خطأ في فتح الكاميرا: $e')),
-      );
+      return false;
     }
-  }
-
-  void _removeImage(int index) {
-    setState(() {
-      _selectedImagePaths.removeAt(index);
-    });
-  }
-
-  Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_selectedCity == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('اختر المدينة'), backgroundColor: Colors.red),
-      );
-      return;
-    }
-
-    final salary =
-        _salaryByAgreement ? 'حسب الاتفاق' : _salaryController.text.trim();
-
+    _submittedFingerprint = signature;
     final existing = widget.initialService;
     final service = Service(
-      id: existing?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
-      ownerId: existing?.ownerId ?? '',
-      images: _selectedImagePaths,
-      title: _titleController.text.trim(),
-      description: _descriptionController.text.trim(),
-      name: _nameController.text.trim(),
-      city: _selectedCity!,
-      age: int.tryParse(_ageController.text) ?? 0,
-      experienceYears: int.tryParse(_experienceController.text) ?? 0,
-      contact: _contactController.text.trim(),
+      categoryId: _category,
+      id: _draftId,
+      ownerId: user.uid,
+      images: _photos.map((p) => p.path).toList(),
+      title: _title.text.trim(),
+      description: _description.text.trim(),
+      name: _name.text.trim(),
+      city: _city!,
+      age: 0,
+      experienceYears: _years(),
+      contact: '',
       hasTeam: _hasTeam,
       hasCar: _hasCar,
       salary: salary,
@@ -183,387 +233,265 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
       isBoosted: existing?.isBoosted ?? false,
       boostUntil: existing?.boostUntil,
     );
-
-    widget.onSubmit(service);
-    Navigator.of(context).pop();
+    final result = await widget.onSubmit(service);
+    if (!result && mounted)
+      _message(
+        'لم يتأكد نشر الإعلان. بقيت المسودة كما هي.',
+        'Publishing was not confirmed. Your draft is preserved.',
+      );
+    return result;
   }
 
-  InputDecoration _inputDecoration(String label, {Widget? prefixIcon}) {
-    return InputDecoration(
-      labelText: label,
-      labelStyle: const TextStyle(color: Colors.lightBlue),
-      prefixIcon: prefixIcon,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+  Widget _field(
+    TextEditingController c,
+    String label, {
+    bool required = false,
+    int max = 120,
+    int lines = 1,
+    TextInputType? keyboard,
+    String? Function(String?)? validator,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextFormField(
+      controller: c,
+      maxLength: max,
+      maxLines: lines,
+      keyboardType: keyboard,
+      decoration: InputDecoration(
+        labelText: label,
+        counterText: '',
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFF8ED8FF)),
+      validator:
+          validator ??
+          (v) => required && (v ?? '').trim().isEmpty
+              ? _tr('هذا الحقل مطلوب', 'Required field')
+              : null,
+    ),
+  );
+  Widget _select(
+    String label,
+    String? value,
+    Map<String, String> options,
+    ValueChanged<String?> changed,
+  ) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: DropdownButtonFormField<String>(
+      initialValue: options.containsKey(value) ? value : null,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: label,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFF8ED8FF), width: 1.4),
-      ),
-    );
-  }
-
-  Widget _imageActionButton({
-    required String label,
-    required IconData icon,
-    required VoidCallback onPressed,
-  }) {
-    return Expanded(
-      child: SizedBox(
-        height: 44,
-        child: ElevatedButton.icon(
-          onPressed: onPressed,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: _accentColor,
-            foregroundColor: Colors.white,
-            elevation: 4,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+      items: options.entries
+          .map(
+            (e) => DropdownMenuItem(
+              value: e.key,
+              child: Text(e.value, overflow: TextOverflow.ellipsis),
             ),
-          ),
-          icon: Icon(icon, size: 18),
-          label: Text(
-            label,
-            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-            overflow: TextOverflow.visible,
-            softWrap: false,
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: _accentColor,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-        centerTitle: true,
-        title: Text(
-          _isEditMode ? 'تعديل الخدمة' : 'إضافة خدمة جديدة',
-          style: TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.arrow_forward, color: Colors.white),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
+          )
+          .toList(),
+      onChanged: changed,
+      validator: (v) => v == null ? _tr('اختر قيمة', 'Choose an option') : null,
+    ),
+  );
+  Widget _editor() => Form(
+    key: _form,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Align(
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          'الصور (اختياري - حتى 3 صور)',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: const Color(0xFFD0D0D0)),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                _imageActionButton(
-                                  label: 'الكاميرا',
-                                  icon: Icons.camera_alt,
-                                  onPressed: _pickImageFromCamera,
-                                ),
-                                const SizedBox(width: 8),
-                                _imageActionButton(
-                                  label: 'المعرض',
-                                  icon: Icons.photo_library,
-                                  onPressed: _pickImages,
-                                ),
-                              ],
-                            ),
-                            if (_selectedImagePaths.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                height: 96,
-                                child: ListView.builder(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: _selectedImagePaths.length,
-                                  itemBuilder: (context, index) {
-                                    return Stack(
-                                      children: [
-                                        Container(
-                                          margin:
-                                              const EdgeInsets.only(left: 8),
-                                          width: 96,
-                                          height: 96,
-                                          child: ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                            child: Image.file(
-                                              File(_selectedImagePaths[index]),
-                                              fit: BoxFit.cover,
-                                            ),
-                                          ),
-                                        ),
-                                        Positioned(
-                                          top: 2,
-                                          right: 2,
-                                          child: GestureDetector(
-                                            onTap: () => _removeImage(index),
-                                            child: Container(
-                                              decoration: const BoxDecoration(
-                                                color: Colors.white,
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: const Icon(
-                                                Icons.cancel,
-                                                color: Colors.red,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  },
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      TextFormField(
-                        controller: _titleController,
-                        decoration: _inputDecoration('عنوان الخدمة *'),
-                        textDirection: TextDirection.rtl,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'العنوان مطلوب';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      TextFormField(
-                        controller: _descriptionController,
-                        decoration: _inputDecoration('الوصف *'),
-                        maxLines: 3,
-                        textDirection: TextDirection.rtl,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'الوصف مطلوب';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      TextFormField(
-                        controller: _nameController,
-                        decoration: _inputDecoration('الاسم *'),
-                        textDirection: TextDirection.rtl,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'الاسم مطلوب';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      DropdownButtonFormField<String>(
-                        value: _selectedCity,
-                        isExpanded: true,
-                        decoration: _inputDecoration('المدينة / المحافظة *'),
-                        items: IraqGovernorates.all.map((gov) {
-                          return DropdownMenuItem(
-                            value: gov.nameEnglish,
-                            child: Text(gov.nameArabic),
-                          );
-                        }).toList(),
-                        onChanged: (value) {
-                          setState(() {
-                            _selectedCity = value;
-                          });
-                        },
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'المدينة مطلوبة';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      const Text('نعرض المحافظة فقط ولا نشارك الإحداثيات الخاصة.'),
-                      const SizedBox(height: 12),
-
-                      // Age
-                      TextFormField(
-                        controller: _ageController,
-                        decoration: _inputDecoration('العمر *'),
-                        keyboardType: TextInputType.number,
-                        textDirection: TextDirection.rtl,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'العمر مطلوب';
-                          }
-                          if (int.tryParse(value) == null) {
-                            return 'أدخل رقمًا صحيحًا';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      TextFormField(
-                        controller: _experienceController,
-                        decoration: _inputDecoration('الخبرة (بالسنوات) *'),
-                        keyboardType: TextInputType.number,
-                        textDirection: TextDirection.rtl,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'الخبرة مطلوبة';
-                          }
-                          if (int.tryParse(value) == null) {
-                            return 'أدخل رقمًا صحيحًا';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      TextFormField(
-                        controller: _contactController,
-                        decoration: _inputDecoration(
-                          'رقم الاتصال *',
-                          prefixIcon: const Icon(Icons.phone),
-                        ),
-                        keyboardType: TextInputType.phone,
-                        textDirection: TextDirection.ltr,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return 'رقم الاتصال مطلوب';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: _salaryController,
-                              decoration: _inputDecoration('الراتب المتوقع')
-                                  .copyWith(suffixText: 'IQD'),
-                              keyboardType: TextInputType.number,
-                              enabled: !_salaryByAgreement,
-                              textDirection: TextDirection.ltr,
-                            ),
-                          ),
-                        ],
-                      ),
-                      CheckboxListTile(
-                        title: const Text('حسب الاتفاق'),
-                        value: _salaryByAgreement,
-                        onChanged: (value) {
-                          setState(() {
-                            _salaryByAgreement = value ?? false;
-                            if (_salaryByAgreement) {
-                              _salaryController.clear();
-                            }
-                          });
-                        },
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                      const SizedBox(height: 12),
-
-                      CheckboxListTile(
-                        title: const Text('لديه فريق عمل'),
-                        value: _hasTeam,
-                        onChanged: (value) {
-                          setState(() {
-                            _hasTeam = value ?? false;
-                          });
-                        },
-                        contentPadding: EdgeInsets.zero,
-                      ),
-
-                      CheckboxListTile(
-                        title: const Text('لديه سيارة'),
-                        value: _hasCar,
-                        onChanged: (value) {
-                          setState(() {
-                            _hasCar = value ?? false;
-                          });
-                        },
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _submit,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _accentColor,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    child: Text(
-                      _isEditMode ? 'حفظ التعديلات' : 'نشر الخدمة',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            const Icon(Icons.handyman_outlined),
+            const SizedBox(width: 8),
+            Text(
+              _tr('نوع الإعلان: خدمة', 'Listing type: Service'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
           ],
         ),
+        const SizedBox(height: 14),
+        ListingPhotosEditor(
+          photos: _photos,
+          onChanged: (value) => setState(() => _photos = value),
+          onBusyChanged: (value) => _photosBusy = value,
+          requiredPhoto: false,
+        ),
+        const SizedBox(height: 18),
+        _field(
+          _title,
+          _tr('عنوان الخدمة *', 'Service title *'),
+          required: true,
+        ),
+        _select(
+          _tr('الفئة *', 'Category *'),
+          _category,
+          _categories,
+          (v) => setState(() => _category = v),
+        ),
+        _field(
+          _description,
+          _tr('الوصف *', 'Description *'),
+          required: true,
+          max: 2000,
+          lines: 4,
+        ),
+        _field(
+          _name,
+          _tr('اسم الجهة الظاهر في الإعلان *', 'Public provider name *'),
+          required: true,
+        ),
+        _select(
+          _tr('المحافظة *', 'Governorate *'),
+          _city,
+          _cities,
+          (v) => setState(() => _city = v),
+        ),
+        ListingInfoCard(
+          title: _tr('تواصل من داخل التطبيق', 'Contact in the app'),
+          body: _tr(
+            'لا نطلب رقم الهاتف أو العمر ولا نشارك عنوان المنزل أو إحداثياته. اسم الجهة والوصف والموقع العام يظهرون للجميع. لا تضع بيانات خاصة في الوصف أو الصور.',
+            'No phone number, age, home address or coordinates are collected in this form. Your provider name, description and governorate are public. Keep personal details out of descriptions and photos.',
+          ),
+          icon: Icons.shield_outlined,
+        ),
+        const SizedBox(height: 14),
+        Text(
+          _tr('تكلفة الخدمة', 'Service price'),
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.bold),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            ChoiceChip(
+              selected: _byAgreement,
+              label: Text(_tr('حسب الاتفاق', 'By agreement')),
+              onSelected: (_) => setState(() => _byAgreement = true),
+            ),
+            ChoiceChip(
+              selected: !_byAgreement,
+              label: Text(_tr('سعر محدد', 'Fixed amount')),
+              onSelected: (_) => setState(() => _byAgreement = false),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (!_byAgreement) ...[
+          _field(
+            _salary,
+            _tr('المبلغ *', 'Amount *'),
+            keyboard: const TextInputType.numberWithOptions(decimal: true),
+            max: 32,
+            validator: (v) => listingPrice(v ?? '', _currency ?? '') == null
+                ? _tr(
+                    'أدخل مبلغاً صحيحاً وحدد العملة',
+                    'Enter a valid amount and currency',
+                  )
+                : null,
+          ),
+          _select(_tr('العملة *', 'Currency *'), _currency, {
+            'IQD': _tr('دينار عراقي (IQD)', 'Iraqi dinar (IQD)'),
+            'USD': _tr('دولار (USD)', 'US dollar (USD)'),
+          }, (v) => setState(() => _currency = v)),
+        ],
+        _field(
+          _experience,
+          _tr('سنوات الخبرة (اختياري)', 'Years of experience (optional)'),
+          keyboard: TextInputType.number,
+          max: 3,
+          validator: (v) {
+            if ((v ?? '').trim().isEmpty) return null;
+            final n = int.tryParse(normalizeListingDigits(v!.trim()));
+            return n == null || n < 0 || n > 80
+                ? _tr('أدخل عدد سنوات صحيحاً', 'Enter a valid number of years')
+                : null;
+          },
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(_tr('فريق عمل متاح', 'Team available')),
+          value: _hasTeam,
+          onChanged: (v) => setState(() => _hasTeam = v ?? false),
+        ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(_tr('وسيلة نقل متاحة', 'Transport available')),
+          value: _hasCar,
+          onChanged: (v) => setState(() => _hasCar = v ?? false),
+        ),
+        ListingInfoCard(
+          title: _tr('الخطوة التالية: مراجعة الإعلان', 'Next: Review listing'),
+          body: _tr(
+            'لن ينشر شيء قبل أن تؤكد المعاينة.',
+            'Nothing is published before you confirm the preview.',
+          ),
+          icon: Icons.check_circle_outline,
+        ),
+      ],
+    ),
+  );
+  Widget _review(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ListingReviewPhotos(photos: _photos),
+      const SizedBox(height: 14),
+      Text(
+        _title.text.trim(),
+        style: Theme.of(context).textTheme.headlineSmall
+            ?.copyWith(fontWeight: FontWeight.bold),
       ),
-    );
-  }
+      Text(
+        _byAgreement
+            ? _tr('السعر حسب الاتفاق', 'Price by agreement')
+            : _salaryValue(),
+        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+          color: Theme.of(context).colorScheme.primary,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          Chip(label: Text(_categories[_category] ?? '')),
+          Chip(
+            avatar: const Icon(Icons.location_on_outlined),
+            label: Text(_cities[_city] ?? ''),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Text(
+        _tr('الجهة: ${_name.text.trim()}', 'Provider: ${_name.text.trim()}'),
+      ),
+      if (_years() > 0)
+        Text(_tr('${_years()} سنوات خبرة', '${_years()} years of experience')),
+      if (_hasTeam) Text(_tr('فريق عمل متاح', 'Team available')),
+      if (_hasCar) Text(_tr('وسيلة نقل متاحة', 'Transport available')),
+      const SizedBox(height: 14),
+      Text(_description.text.trim()),
+      const SizedBox(height: 14),
+      ListingInfoCard(
+        title: _tr('بيانات عامة فقط', 'Public information only'),
+        body: _tr(
+          'سيظهر الإعلان والموقع العام والصور واسم الجهة. التواصل من داخل التطبيق فقط.',
+          'The listing, governorate, photos and provider name are public. Contact through in-app messaging.',
+        ),
+        icon: Icons.shield_outlined,
+      ),
+    ],
+  );
+  @override
+  Widget build(BuildContext context) => GuidedListingScaffold(
+    title: _editing
+        ? _tr('تعديل إعلان الخدمة', 'Edit service listing')
+        : _tr('إنشاء إعلان', 'Create listing'),
+    editing: _editing,
+    editor: _editor(),
+    reviewBuilder: _review,
+    validate: _validate,
+    onPublish: _publish,
+    hasChanges: _hasChanges,
+  );
 }

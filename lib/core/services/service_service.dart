@@ -1,6 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../models/service.dart';
+
 import 'package:firebase_storage/firebase_storage.dart';
+
 import 'discover_ranking_service.dart';
 import 'image_compression_service.dart';
 
@@ -11,10 +14,9 @@ class ServiceService {
       _firestore.collection('services');
 
   Stream<List<Service>> streamServices() {
-    return _servicesRef
-        .orderBy('postedAt', descending: true)
-        .snapshots()
-        .map((snapshot) {
+    return _servicesRef.orderBy('postedAt', descending: true).snapshots().map((
+      snapshot,
+    ) {
       return snapshot.docs.map((doc) {
         final data = doc.data();
         final rawPostedAt = data['postedAt'];
@@ -36,6 +38,7 @@ class ServiceService {
 
         return Service(
           id: (data['id'] as String?) ?? doc.id,
+          categoryId: data['categoryId'] as String?,
           ownerId: (data['ownerId'] as String?) ?? '',
           images: (data['images'] as List<dynamic>?)?.cast<String>() ?? [],
           title: (data['title'] as String?) ?? '',
@@ -55,12 +58,14 @@ class ServiceService {
           postedAt: postedAt,
           isFavorite: (data['isFavorite'] as bool?) ?? false,
           isLiked: (data['isLiked'] as bool?) ?? false,
-          savedBy: (data['savedBy'] as List<dynamic>?)?.cast<String>() ??
+          savedBy:
+              (data['savedBy'] as List<dynamic>?)?.cast<String>() ??
               (data['likedBy'] as List<dynamic>?)?.cast<String>() ??
               const [],
           likedBy:
               (data['likedBy'] as List<dynamic>?)?.cast<String>() ?? const [],
-          likeCount: (data['likeCount'] as num?)?.toInt() ??
+          likeCount:
+              (data['likeCount'] as num?)?.toInt() ??
               ((data['likedBy'] as List<dynamic>?)?.length ?? 0),
           viewCount: (data['viewCount'] as num?)?.toInt() ?? 0,
           relevanceScore: (data['relevanceScore'] as num?)?.toDouble() ?? 50,
@@ -76,8 +81,29 @@ class ServiceService {
     });
   }
 
+  String newListingDraftId() => _servicesRef.doc().id;
+
   Future<void> createService(Service service) async {
-    final doc = _servicesRef.doc();
+    if (!RegExp(r'^[A-Za-z0-9]{20}$').hasMatch(service.id))
+      throw Exception('Invalid draft ID');
+    final doc = _servicesRef.doc(service.id);
+    final existing = await doc.get(const GetOptions(source: Source.server));
+    if (existing.exists) {
+      final data = existing.data()!;
+      if (data['ownerId'] == service.ownerId &&
+          data['title'] == service.title &&
+          data['description'] == service.description &&
+          data['name'] == service.name &&
+          data['city'] == service.city &&
+          data['salary'] == service.salary &&
+          data['categoryId'] == service.categoryId &&
+          data['images'] is List &&
+          (data['images'] as List).length == service.images.length)
+        return;
+      throw Exception(
+        'Review the previously submitted listing before trying again',
+      );
+    }
     final now = DateTime.now();
     final relevanceScore = 50.0;
     final freshnessScore = DiscoverRankingService.freshnessScore(now);
@@ -176,7 +202,7 @@ class ServiceService {
     final doc = _servicesRef.doc(service.id);
 
     final List<String> imageUrls = [];
-    String discoverThumbUrl = service.discoverThumbUrl ?? '';
+    String discoverThumbUrl = '';
     for (int i = 0; i < service.images.length; i++) {
       final path = service.images[i];
       if (path.startsWith('http')) {
@@ -208,6 +234,7 @@ class ServiceService {
     }
 
     await doc.update({
+      'categoryId': service.categoryId,
       'images': imageUrls,
       'title': service.title,
       'description': service.description,
@@ -255,10 +282,11 @@ class ServiceService {
     required String tempTag,
   }) async {
     try {
-      final prepared = await ImageCompressionService.prepareForDiscoverThumbnail(
-        localPath,
-        tempTag: tempTag,
-      );
+      final prepared =
+          await ImageCompressionService.prepareForDiscoverThumbnail(
+            localPath,
+            tempTag: tempTag,
+          );
 
       final ref = FirebaseStorage.instance.ref().child(storagePath);
       await ref.putData(
@@ -276,7 +304,8 @@ class ServiceService {
     final lowerMessage = (e.message ?? '').toLowerCase();
     final lowerDetails = e.toString().toLowerCase();
 
-    final isBillingDisabled = lowerMessage.contains('billing account') ||
+    final isBillingDisabled =
+        lowerMessage.contains('billing account') ||
         lowerMessage.contains('state closed') ||
         lowerDetails.contains('billing account') ||
         lowerDetails.contains('httpresult: 402');
@@ -294,12 +323,15 @@ class ServiceService {
     return 'خطأ في رفع الصورة: [$code] ${e.message ?? 'unknown error'}';
   }
 
-  Future<void> deleteService(String serviceId,
-      {required String ownerId}) async {
+  Future<void> deleteService(
+    String serviceId, {
+    required String ownerId,
+  }) async {
     try {
       // Delete all images from Firebase Storage
-      final storageRef =
-          FirebaseStorage.instance.ref().child('services/$ownerId/$serviceId/');
+      final storageRef = FirebaseStorage.instance.ref().child(
+        'services/$ownerId/$serviceId/',
+      );
       try {
         final items = await storageRef.listAll();
         for (var item in items.items) {
