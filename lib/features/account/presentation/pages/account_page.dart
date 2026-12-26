@@ -759,11 +759,15 @@ class _AccountPageState extends State<AccountPage> {
                               stream: FirebaseFirestore.instance
                                   .collection('users')
                                   .doc(userId)
-                                  .snapshots(),
+                                  .snapshots(includeMetadataChanges: true),
                               builder: (context, snapshot) {
                                 final data = snapshot.data?.data() ??
                                     const <String, dynamic>{};
-                                final isAdmin = data['isAdmin'] == true;
+                                final isAdmin = data['isAdmin'] == true &&
+                                    !authService.isGuest && authService.user?.isAnonymous == false &&
+                                    snapshot.data?.metadata.isFromCache == false &&
+                                    snapshot.data?.metadata.hasPendingWrites == false &&
+                                    snapshot.data?.id == userId;
                                 if (!isAdmin) {
                                   return const SizedBox.shrink();
                                 }
@@ -774,13 +778,13 @@ class _AccountPageState extends State<AccountPage> {
                                     color: Colors.deepOrange,
                                   ),
                                   title: Text(
-                                    'Admin Dashboard',
+                                    'لوحة الأدمن',
                                     style: AppTextStyles.bodyLarge.copyWith(
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                   subtitle: Text(
-                                    'Users, Produkte, Services verwalten',
+                                    'إحصائيات الأسبوع وإدارة الحسابات والمنشورات',
                                     style: AppTextStyles.bodyMedium,
                                   ),
                                   trailing: const Icon(
@@ -812,21 +816,25 @@ class _AccountPageState extends State<AccountPage> {
                               stream: FirebaseFirestore.instance
                                   .collection('users')
                                   .doc(userId)
-                                  .snapshots(),
+                                  .snapshots(includeMetadataChanges: true),
                               builder: (context, snapshot) {
                                 final data = snapshot.data?.data() ??
                                     const <String, dynamic>{};
-                                final isAdmin = data['isAdmin'] == true;
+                                final isAdmin = data['isAdmin'] == true &&
+                                    !authService.isGuest && authService.user?.isAnonymous == false &&
+                                    snapshot.data?.metadata.isFromCache == false &&
+                                    snapshot.data?.metadata.hasPendingWrites == false &&
+                                    snapshot.data?.id == userId;
                                 if (!isAdmin) return const SizedBox.shrink();
                                 return ListTile(
                                   leading: const Icon(Icons.campaign_outlined,
                                       color: Colors.deepOrange),
                                   title: Text(
-                                    'Werbung verwalten / إدارة الإعلانات',
+                                    'إدارة الإعلانات',
                                     style: AppTextStyles.bodyLarge
                                         .copyWith(fontWeight: FontWeight.w600),
                                   ),
-                                  subtitle: Text('Werbebanner in Discover',
+                                  subtitle: Text('إعلانات صفحة اكتشف',
                                       style: AppTextStyles.bodyMedium),
                                   trailing: const Icon(Icons.arrow_forward_ios,
                                       size: 16),
