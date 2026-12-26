@@ -16,7 +16,8 @@ bash scripts/build-cloudflare-web.sh
 npm --prefix deeplink-web test
 ```
 
-The build produces `build/cloudflare-pages/`. It verifies Pages Free limits
+The build serves CanvasKit and WASM from Cloudflare rather than the Flutter CDN.
+It produces `build/cloudflare-pages/` and verifies Pages Free limits
 (25 MiB per file, 20,000 files) and keeps the original startup artwork.
 The `deeplink-web/functions/` directory is required alongside its `src/`
 directory. Deploy via Wrangler launched from `deeplink-web`, not by uploading

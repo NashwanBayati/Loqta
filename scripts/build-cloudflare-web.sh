@@ -6,7 +6,7 @@ FLUTTER_BIN="${FLUTTER_BIN:-flutter}"
 "$FLUTTER_BIN" pub get
 # Keep public listing sharing disabled until the production Pages endpoints,
 # Firebase rules, user sign-in, and installed-app association are verified.
-"$FLUTTER_BIN" build web --release --base-href / --no-wasm-dry-run
+"$FLUTTER_BIN" build web --release --base-href / --no-wasm-dry-run --no-web-resources-cdn
 out=build/cloudflare-pages
 # Replace only the generated output within this checkout.
 mkdir -p "$out"
@@ -34,6 +34,8 @@ shutil.copyfile("deeplink-web/public/_routes.json", out / "_routes.json")
 /flutter_service_worker.js
   Cache-Control: no-cache, must-revalidate
 /manifest.json
+  Cache-Control: no-cache, must-revalidate
+/canvaskit/*
   Cache-Control: no-cache, must-revalidate
 """)
 files = [p for p in out.rglob("*") if p.is_file()]
