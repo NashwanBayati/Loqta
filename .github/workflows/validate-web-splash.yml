@@ -13,7 +13,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: {channel: stable}
       - run: flutter pub get
-      - run: flutter test test/product_model_test.dart test/discover_quick_controls_test.dart test/editorial_picks_test.dart
+      - run: flutter test test/product_model_test.dart test/discover_quick_controls_test.dart test/editorial_picks_test.dart test/product_detail_gallery_test.dart test/product_detail_page_test.dart
       - run: flutter build web --release --base-href /Loqta/ --no-wasm-dry-run
       - name: Confirm exact artwork and no stale web startup source
         run: |
