@@ -12,28 +12,28 @@ import 'package:nba_markt/core/widgets/listing_detail_widgets.dart';
 void main() {
   test('canonical links, exact collections, legacy fallback and Facebook tracking', () {
     for (final (url, kind, id) in [
-      ('https://lakta-site.pages.dev/p/ABC_123-xy', 'products', 'ABC_123-xy'),
-      ('https://lakta-site.pages.dev/s/service123?fbclid=track', 'services', 'service123'),
+      ('https://loqta-site.pages.dev/p/ABC_123-xy', 'products', 'ABC_123-xy'),
+      ('https://loqta-site.pages.dev/s/service123?fbclid=track', 'services', 'service123'),
       ('nbamarkt://product/product1', 'products', 'product1'),
       ('nbamarkt://service/service2', 'services', 'service2'),
     ]) {
       final link = ListingLink.parse(Uri.parse(url))!;
       expect(link.collection, kind);
       expect(link.id, id);
-      expect(link.uri.toString(), 'https://lakta-site.pages.dev/${kind == 'products' ? 'p' : 's'}/$id');
+      expect(link.uri.toString(), 'https://loqta-site.pages.dev/${kind == 'products' ? 'p' : 's'}/$id');
     }
     for (final url in [
-      'http://lakta-site.pages.dev/p/abc',
-      'https://lakta-site.pages.dev.evil.invalid/p/abc',
-      'https://evil@lakta-site.pages.dev/p/abc',
-      'https://lakta-site.pages.dev:9090/p/abc',
-      'https://lakta-site.pages.dev/p/',
-      'https://lakta-site.pages.dev/p/abc/extra',
-      'https://lakta-site.pages.dev/p/ab%2Fcd',
-      'https://lakta-site.pages.dev/s/..',
-      'https://lakta-site.pages.dev/p/a%00',
-      'https://lakta-site.pages.dev/p/a#section',
-      'https://lakta-site.pages.dev/other/abc',
+      'http://loqta-site.pages.dev/p/abc',
+      'https://loqta-site.pages.dev.evil.invalid/p/abc',
+      'https://evil@loqta-site.pages.dev/p/abc',
+      'https://loqta-site.pages.dev:9090/p/abc',
+      'https://loqta-site.pages.dev/p/',
+      'https://loqta-site.pages.dev/p/abc/extra',
+      'https://loqta-site.pages.dev/p/ab%2Fcd',
+      'https://loqta-site.pages.dev/s/..',
+      'https://loqta-site.pages.dev/p/a%00',
+      'https://loqta-site.pages.dev/p/a#section',
+      'https://loqta-site.pages.dev/other/abc',
       'https://iq.lakta.app/p/abc',
       'nbamarkt://other/abc',
       'nbamarkt://product/a/b',
@@ -62,7 +62,7 @@ void main() {
     addTearDown(() async { router.dispose(); await events.close(); });
     router.start(initial: () => initial.future, events: events.stream);
     // Plugin delivers initial before the MaterialApp's navigator mounts.
-    final product = Uri.parse('https://lakta-site.pages.dev/p/product1');
+    final product = Uri.parse('https://loqta-site.pages.dev/p/product1');
     initial.complete(product);
     await tester.pumpWidget(MaterialApp(
       navigatorKey: key,
@@ -77,7 +77,7 @@ void main() {
     expect(find.text('Product product1'), findsOneWidget);
     events.add(product);
     await tester.pumpAndSettle();
-    events.add(Uri.parse('https://lakta-site.pages.dev/s/deleted-service'));
+    events.add(Uri.parse('https://loqta-site.pages.dev/s/deleted-service'));
     await tester.pumpAndSettle();
     expect(find.textContaining('deleted or expired'), findsOneWidget);
     await tester.tap(find.text('Back to home'));
@@ -106,8 +106,8 @@ void main() {
     final content = listingShareText(link: link, title: 'هاتف', price: '385,000 د.ع', city: 'بغداد', arabic: true);
     expect(await ListingShare.share(content), isFalse);
     expect(sent?.method, 'share');
-    expect(sent?.arguments, {'text': 'هاتف\nالسعر: 385,000 د.ع\nالمحافظة: بغداد\nhttps://lakta-site.pages.dev/p/product1'});
+    expect(sent?.arguments, {'text': 'هاتف\nالسعر: 385,000 د.ع\nالمحافظة: بغداد\nhttps://loqta-site.pages.dev/p/product1'});
     final service = ListingLink.fromCollection('services', 'service1')!;
-    expect(listingShareText(link: service, title: 'Painter', price: '125 USD', city: 'Basra', arabic: false), 'Painter\nPrice: 125 USD\nGovernorate: Basra\nhttps://lakta-site.pages.dev/s/service1');
+    expect(listingShareText(link: service, title: 'Painter', price: '125 USD', city: 'Basra', arabic: false), 'Painter\nPrice: 125 USD\nGovernorate: Basra\nhttps://loqta-site.pages.dev/s/service1');
   });
 }

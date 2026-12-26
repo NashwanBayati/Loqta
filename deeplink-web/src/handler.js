@@ -1,4 +1,4 @@
-export const SITE = 'https://lakta-site.pages.dev';
+export const SITE = 'https://loqta-site.pages.dev';
 export const PACKAGE = 'com.loqta.nba_markt';
 const PLAY = 'https://play.google.com/store/apps/details?id=' + PACKAGE;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -156,6 +156,6 @@ export async function handle(request,env={},fetcher=globalThis.fetch,now=Date.no
   // A named preview deployment may use its own canonical/OG URL for real crawler tests.
   // Never derive production OG URLs from an untrusted Host header.
   const preview=env.LOQTA_PREVIEW_ORIGIN;
-  const origin=typeof preview==='string' && /^https:\/\/[a-z0-9-]+\.lakta-site\.pages\.dev$/.test(preview) && reqUrl.origin===preview ? preview : SITE;
+  const origin=typeof preview==='string' && /^https:\/\/[a-z0-9-]+\.loqta-site\.pages\.dev$/.test(preview) && reqUrl.origin===preview ? preview : SITE;
   return img?renderImage(result,fetcher,head):landing(result,kind,id,head,origin);
 }

@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 /// The only externally supported listing paths. IDs never contain separators.
 class ListingLink {
   const ListingLink._(this.collection, this.id);
-  static const host = 'lakta-site.pages.dev';
+  static const host = 'loqta-site.pages.dev';
   static final _idPattern = RegExp(r'^[A-Za-z0-9_-]{1,150}$');
   final String collection, id;
 

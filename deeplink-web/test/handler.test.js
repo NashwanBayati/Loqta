@@ -85,7 +85,7 @@ test('assetlinks unavailable until supplied certificate; correct package and med
   const [link]=await r.json();assert.equal(link.target.package_name,PACKAGE);assert.deepEqual(link.target.sha256_cert_fingerprints,[testSha]);
 });
 test('canonical production, explicitly pinned preview URL only',async()=>{
-  const preview='https://qa-deeplinks.lakta-site.pages.dev';
+  const preview='https://qa-deeplinks.loqta-site.pages.dev';
   const p='/p/'+id;
   const r=await handle(new Request(preview+p),{...env,LOQTA_PREVIEW_ORIGIN:preview},fake(product),now);
   assert.ok((await r.text()).includes(preview+p+'/image'));
