@@ -1,3 +1,4 @@
+import 'fixture_capture.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -73,7 +74,7 @@ void main() {
     int publishes = 0;
     bool valid = true;
     Completer<bool> pending = Completer<bool>();
-    await tester.pumpWidget(MaterialApp(
+    await tester.pumpWidget(captureRoot(MaterialApp(
         locale: const Locale('ar'),
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -94,7 +95,7 @@ void main() {
                                   return pending.future;
                                 },
                                 hasChanges: () => true))),
-                    child: const Text('Open'))))));
+                    child: const Text('Open')))))));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     valid = false;
@@ -107,6 +108,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('معاينة وهمية'), findsOneWidget);
     expect(publishes, 0);
+    await captureFixture(tester, 'publish-mobile-review');
     await tester.tap(find.text('رجوع للتعديل'));
     await tester.pumpAndSettle();
     expect(find.text('مسودة وهمية'), findsOneWidget);

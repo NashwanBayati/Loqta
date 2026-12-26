@@ -1,3 +1,4 @@
+import 'fixture_capture.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nba_markt/core/widgets/listing_detail_presentation.dart';
@@ -34,7 +35,7 @@ void main() {
         await tester.binding.setSurfaceSize(const Size(320, 640));
         addTearDown(() => tester.binding.setSurfaceSize(null));
         await tester.pumpWidget(
-          MaterialApp(
+          captureRoot(MaterialApp(
             theme: dark ? ThemeData.dark() : ThemeData.light(),
             home: Scaffold(
               body: Builder(
@@ -67,8 +68,10 @@ void main() {
                 },
               ),
             ),
-          ),
+          )),
         );
+        await captureFixture(
+            tester, dark ? 'listing-narrow-dark' : 'listing-narrow-light');
         expect(find.text('125 USD'), findsOneWidget);
         expect(find.textContaining('PRIVATE PHONE'), findsNothing);
         expect(find.textContaining('33.33'), findsNothing);
