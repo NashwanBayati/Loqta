@@ -62,3 +62,19 @@ ordinary application visits do not consume the Workers dynamic request quota.
 Static asset requests are free; Pages Functions share the free Workers request
 quota. Firebase remains on the existing project/plan, so its usage can still
 be billable. No custom domain purchase is needed to use pages.dev.
+
+## Secure GitHub connection (optional, no password in chat)
+
+Create an account-restricted API token in the Cloudflare dashboard with
+Account / Cloudflare Pages / Edit only. Save the token and the verified
+account ID directly in the repository's Actions secrets
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+Do not paste tokens into chat, commit files, or logs.
+
+The preview workflow has **no main or pull-request trigger**. Advancing
+`nono/loqta-cloudflare-preview-go` starts the tested build and checks that
+the existing `loqta-site.pages.dev` project belongs to the configured account.
+It refuses to deploy if the designated preview branch is the production
+branch, or either secret/project verification is missing. Once the actual
+Firebase cutover is verified, an authorized preview branch advance can
+deploy the preview; production is a separate, verified action.

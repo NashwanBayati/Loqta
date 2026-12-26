@@ -1,0 +1,57 @@
+name: Deploy LOQTA Cloudflare preview
+# No main/PR trigger. The owner-approved hosting workflow runs only when
+# the dedicated preview release branch is advanced after Firebase is ready.
+on:
+  push:
+    branches: [nono/loqta-cloudflare-preview-go]
+permissions:
+  contents: read
+concurrency:
+  group: loqta-cloudflare-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.10'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm --prefix deeplink-web test
+      - run: bash scripts/build-cloudflare-web.sh
+      - name: Install pinned Wrangler without account credentials
+        run: npm install --prefix "$RUNNER_TEMP/loqta-wrangler" --no-audit --no-fund wrangler@4.177.0
+      - name: Verify the existing project and deploy preview only
+        working-directory: deeplink-web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, urllib.request, urllib.error
+          token = os.environ.get("CLOUDFLARE_API_TOKEN")
+          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          if not token or not re.fullmatch(r"[a-fA-F0-9]{32}", account):
+              raise SystemExit("Cloudflare repository secrets are missing or invalid.")
+          url = f"https://api.cloudflare.com/client/v4/accounts/{account}/pages/projects/loqta-site"
+          try:
+              with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + token}), timeout=20) as res:
+                  data = json.load(res)
+          except urllib.error.HTTPError as error:
+              raise SystemExit(f"Cloudflare project verification failed: HTTP {error.code}")
+          project = data.get("result") or {}
+          if not data.get("success") or project.get("name") != "loqta-site" or project.get("subdomain") != "loqta-site.pages.dev":
+              raise SystemExit("The existing Cloudflare LOQTA project was not verified.")
+          production = project.get("production_branch")
+          if not production or production == "loqta-web-preview":
+              raise SystemExit("Cannot safely identify a preview branch distinct from production.")
+          print("Verified existing LOQTA project; production branch will not be modified.")
+          PY
+          "$RUNNER_TEMP/loqta-wrangler/node_modules/.bin/wrangler" pages deploy ../build/cloudflare-pages --project-name=loqta-site --branch=loqta-web-preview
