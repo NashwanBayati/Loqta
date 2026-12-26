@@ -69,7 +69,8 @@ void main() {
     current=now.add(const Duration(seconds:5)); await tester.pump(const Duration(seconds:3));
     expect(find.text('Posts worth seeing'),findsNothing);
     await tester.pumpWidget(const SizedBox());
-    await stream.close();
+    unawaited(stream.close());
+    await tester.pump();
   });
   testWidgets('deleted or changed source immediately hides cached product',
     (tester) async {
@@ -87,7 +88,9 @@ void main() {
       source.add(const EditorialSourceStatus(available:false));await tester.pump();
       expect(find.text('Product p'),findsNothing);
       await tester.pumpWidget(const SizedBox());
-      await picks.close();await source.close();
+      unawaited(picks.close());
+      unawaited(source.close());
+      await tester.pump();
     });
   test('source status fails closed for deletion, expiry and malformed dates',(){
     expect(EditorialSourceStatus.decode(EditorialListingKind.product,null).visibleAt(now),isFalse);
