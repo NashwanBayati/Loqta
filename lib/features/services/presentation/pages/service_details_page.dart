@@ -589,12 +589,21 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      enableDrag: false,
+      isDismissible: false,
       builder: (context) => SimpleServiceForm(
         initialService: service,
         onSubmit: (updated) async {
           try {
+            final auth = context.read<EnhancedAuthService>();
+            if (auth.isGuest || auth.user?.uid != updated.ownerId) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+                _tr(context, 'لا يمكنك تعديل هذه الخدمة', 'You cannot edit this service'),
+              )));
+              return false;
+            }
             await _serviceService.updateService(updated);
-            if (!mounted) return;
+            if (!mounted) return true;
             setState(() {
               _service = updated;
             });
@@ -606,8 +615,9 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
                 ),
               ),
             );
+            return true;
           } catch (_) {
-            if (!mounted) return;
+            if (!mounted) return false;
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
@@ -615,6 +625,7 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
                 ),
               ),
             );
+            return false;
           }
         },
       ),

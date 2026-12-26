@@ -20,8 +20,9 @@ class ServicesPage extends StatelessWidget {
     return SimpleServiceForm(
       onSubmit: (service) async {
         try {
-          final ownerId = context.read<EnhancedAuthService>().user?.uid;
-          if (ownerId == null || ownerId.isEmpty) {
+          final auth = context.read<EnhancedAuthService>();
+          final ownerId = auth.user?.uid;
+          if (auth.isGuest || ownerId == null || ownerId.isEmpty) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
@@ -30,13 +31,13 @@ class ServicesPage extends StatelessWidget {
                 ),
               ),
             );
-            return;
+            return false;
           }
 
           final serviceToCreate = service.copyWith(ownerId: ownerId);
           await serviceService.createService(serviceToCreate);
 
-          if (!context.mounted) return;
+          if (!context.mounted) return true;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -46,18 +47,18 @@ class ServicesPage extends StatelessWidget {
             ),
           );
 
-          if (!context.mounted) return;
-          Navigator.pop(context);
+          return true;
         } catch (e) {
-          if (!context.mounted) return;
+          if (!context.mounted) return false;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                _tr(context, 'تعذر حفظ الخدمة: $e',
-                    'Failed to save service: $e'),
+                _tr(context, 'تعذر حفظ الخدمة. حاول مرة أخرى.',
+                    'Failed to save service. Please try again.'),
               ),
             ),
           );
+          return false;
         }
       },
     );
