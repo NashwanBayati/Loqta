@@ -1,7 +1,7 @@
 name: Validate security candidate (no deployment)
 on:
   pull_request:
-    branches: [main, 'nono/security-foundation-20261226', 'nono/marketplace-v2-integrated-20261226', 'nono/loqta-release-readiness-20261226']
+    branches: [main, 'nono/security-foundation-20261226', 'nono/marketplace-v2-integrated-20261226', 'nono/loqta-release-readiness-20261226', 'nono/loqta-unified-splash-20261226']
 permissions: {contents: read}
 jobs:
   flutter:
@@ -41,6 +41,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: '25'}
       - run: node --test functions/*.test.js
+      - run: node --test deeplink-web/test/handler.test.js
       - run: node --check functions/index.js
       - run: npm ci --prefix security-tests --ignore-scripts --no-audit --no-fund
       - run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-loqta-security --config firebase.emulator.json --only firestore,storage "npm --prefix security-tests test"

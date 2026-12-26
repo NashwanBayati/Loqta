@@ -4,6 +4,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:provider/provider.dart';
 
 import '../services/enhanced_auth_service.dart';
+import '../services/listing_links.dart';
 import '../services/coin_service.dart';
 import '../services/secure_interactions.dart';
 import '../../features/account/presentation/pages/seller_profile_page.dart';
@@ -19,6 +20,46 @@ typedef OwnerListingEdit = Future<void> Function(
   Map<String, dynamic>,
 );
 
+class UnavailableListingPage extends StatelessWidget {
+  const UnavailableListingPage({
+    super.key,
+    this.invalidLink = false,
+    this.connectionIssue = false,
+  });
+  final bool invalidLink, connectionIssue;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(listingTr(context, 'تفاصيل الإعلان', 'Listing details'))),
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.link_off, size: 48),
+            const SizedBox(height: 16),
+            Text(
+              invalidLink
+                  ? listingTr(context, 'رابط الإعلان غير صالح.', 'Invalid listing link.')
+                  : connectionIssue
+                      ? listingTr(context, 'تعذر التحقق من الإعلان. تحقق من اتصالك بالإنترنت.', 'Unable to verify this listing. Check your internet connection.')
+                      : listingTr(context, 'هذا الإعلان غير متاح. ربما تم حذفه أو انتهت صلاحيته.', 'This listing is unavailable. It may have been deleted or expired.'),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
+              icon: const Icon(Icons.home_outlined),
+              label: Text(listingTr(context, 'العودة إلى الرئيسية', 'Back to home')),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class MarketplaceListingPage extends StatefulWidget {
   const MarketplaceListingPage({
     super.key,
@@ -27,11 +68,13 @@ class MarketplaceListingPage extends StatefulWidget {
     required this.ownerEdit,
     this.ownerBoost,
     this.ownerManagement = true,
+    this.publicOnly = false,
   });
   final String collection, id;
   final OwnerListingEdit ownerEdit;
   final OwnerListingEdit? ownerBoost;
   final bool ownerManagement;
+  final bool publicOnly;
   @override
   State<MarketplaceListingPage> createState() => _MarketplaceListingPageState();
 }
@@ -154,7 +197,7 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
     listing = FirebaseFirestore.instance
         .collection(widget.collection)
         .doc(widget.id)
-        .snapshots();
+        .snapshots(includeMetadataChanges: true);
   }
 
   void notice(String ar, String en) {
@@ -320,32 +363,29 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: listing,
       builder: (context, snapshot) {
-        final raw = snapshot.data?.data();
-        if (snapshot.hasError || raw == null)
+        final candidate = snapshot.data?.data();
+        if (snapshot.connectionState == ConnectionState.waiting && candidate == null) {
           return Scaffold(
-            appBar: AppBar(
-              title: Text(
-                listingTr(context, 'تفاصيل الإعلان', 'Listing details'),
-              ),
-            ),
-            body: Center(
-              child: snapshot.connectionState == ConnectionState.waiting
-                  ? const CircularProgressIndicator()
-                  : Text(
-                      snapshot.hasError
-                          ? listingTr(
-                              context,
-                              'تعذر تحميل الإعلان',
-                              'Unable to load listing',
-                            )
-                          : listingTr(
-                              context,
-                              'الإعلان غير موجود',
-                              'Listing unavailable',
-                            ),
-                    ),
-            ),
+            appBar: AppBar(title: Text(listingTr(context, 'تفاصيل الإعلان', 'Listing details'))),
+            body: const Center(child: CircularProgressIndicator()),
           );
+        }
+        final serverConfirmed = snapshot.data?.metadata.isFromCache == false &&
+            snapshot.data?.metadata.hasPendingWrites == false;
+        final unavailable = snapshot.hasError || candidate == null ||
+            (widget.publicOnly && (!serverConfirmed || !isPublicListing(candidate)));
+        if (unavailable) {
+          final error = snapshot.error;
+          return UnavailableListingPage(
+            connectionIssue: (error is FirebaseException &&
+                    error.code != 'permission-denied' &&
+                    error.code != 'not-found') ||
+                (widget.publicOnly && !snapshot.hasError && !serverConfirmed),
+          );
+        }
+        // Public links and shares are never derived from stale/private data.
+        final raw = candidate!;
+        final publicListing = serverConfirmed && isPublicListing(raw);
         final data = ListingPresentation.fromData(context, raw, service);
         final sellerId = listingText(raw[service ? 'ownerId' : 'sellerId']);
         final owner = member && uid == sellerId;
@@ -387,6 +427,29 @@ class _MarketplaceListingPageState extends State<MarketplaceListingPage> {
                       listingTr(context, 'تفاصيل الإعلان', 'Listing details'),
                     ),
                     actions: [
+                      if (publicListing && ListingLink.fromCollection(widget.collection, widget.id) != null)
+                        Builder(
+                          builder: (shareContext) => IconButton(
+                            tooltip: listingTr(context, 'مشاركة', 'Share'),
+                            icon: const Icon(Icons.share_outlined),
+                            onPressed: busy ? null : () => run(() async {
+                              if (!isPublicListing(raw)) {
+                                notice('الإعلان غير متاح', 'Listing unavailable');
+                                return;
+                              }
+                              final text = listingShareText(
+                                link: ListingLink.fromCollection(widget.collection, widget.id)!,
+                                title: data.title,
+                                price: data.price,
+                                city: data.city,
+                                arabic: Localizations.localeOf(shareContext).languageCode == 'ar',
+                              );
+                              if (await ListingShare.share(text)) {
+                                notice('تم نسخ الإعلان والرابط للمشاركة', 'Listing and link copied to share');
+                              }
+                            }),
+                          ),
+                        ),
                       IconButton(
                         tooltip: listingTr(context, 'المفضلة', 'Favorite'),
                         onPressed: busy || !ready || (blocked && !saved)
