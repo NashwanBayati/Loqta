@@ -7,6 +7,15 @@ import 'package:provider/provider.dart';
 
 import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../support/presentation/pages/support_receiver_page.dart';
+import '../../../../core/models/product.dart';
+import '../../../../core/models/service.dart';
+import '../../../../core/services/editorial_picks_service.dart';
+import '../../../../core/widgets/editorial_admin_action.dart';
+import '../../../product/presentation/pages/product_details_page.dart';
+import '../../../services/presentation/pages/service_details_page.dart';
+import '../../data/admin_overview_repository.dart';
+import '../widgets/admin_overview_panel.dart';
+import 'admin_ad_manager_page.dart';
 
 class AdminDashboardPage extends StatefulWidget {
   const AdminDashboardPage({super.key});
@@ -15,7 +24,8 @@ class AdminDashboardPage extends StatefulWidget {
   State<AdminDashboardPage> createState() => _AdminDashboardPageState();
 }
 
-class _AdminDashboardPageState extends State<AdminDashboardPage> {
+class _AdminDashboardPageState extends State<AdminDashboardPage>
+    with SingleTickerProviderStateMixin {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseFunctions _functions = FirebaseFunctions.instance;
   final TextEditingController _searchController = TextEditingController();
@@ -29,47 +39,181 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   bool _usersLoadingMore = false;
   bool _usersInitialized = false;
 
+  late final TabController _tabs;
+  final _overviewKey = GlobalKey<AdminOverviewPanelState>();
+  late final _overview = AdminOverviewRepository(_firestore);
+  String? _roleUid, _authorizedUid;
+  Stream<DocumentSnapshot<Map<String, dynamic>>>? _roleStream;
+  int _lastTab = 0;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final auth = context.read<EnhancedAuthService>();
-      if (!auth.isGuest && auth.appUser?.isAdmin == true) _loadUsers(reset: true);
-    });
+    _tabs = TabController(length: 4, vsync: this);
+    _tabs.addListener(_onTabChanged);
+  }
+
+  bool _stillAuthorized() {
+    if (!mounted || _authorizedUid == null) return false;
+    final auth = context.read<EnhancedAuthService>();
+    return !auth.isGuest &&
+        auth.user?.isAnonymous == false &&
+        auth.user?.uid == _authorizedUid;
+  }
+
+  void _onTabChanged() {
+    if (!mounted || _lastTab == _tabs.index) return;
+    _lastTab = _tabs.index;
+    setState(() {});
+    if (_lastTab == 1 && !_usersInitialized && _stillAuthorized()) {
+      _loadUsers(reset: true);
+    }
   }
 
   @override
   void dispose() {
+    _tabs.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
+  void _manage(AdminMetric metric, {String query = ''}) {
+    if (!_stillAuthorized()) return;
+    _searchController.text = query;
+    _tabs.animateTo(metric.index + 1);
+    setState(() {});
+  }
+
+  Future<void> _openAds() async {
+    if (!_stillAuthorized()) return;
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const AdminAdManagerPage()));
+  }
+
+  Future<void> _openSupport() async {
+    if (!_stillAuthorized()) return;
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const SupportReceiverPage()));
+  }
+
+  Future<void> _openListing(AdminMetric kind, String id) async {
+    if (!_stillAuthorized()) return;
+    try {
+      final doc = await _firestore
+          .collection(kind.collection)
+          .doc(id)
+          .get(const GetOptions(source: Source.server));
+      if (!mounted || !_stillAuthorized()) return;
+      if (!doc.exists || doc.data() == null) {
+        _showSnack('المنشور لم يعد موجوداً', isError: true);
+        _overviewKey.currentState?.refresh();
+        return;
+      }
+      final data = {...doc.data()!, 'id': doc.id};
+      final Widget detail = kind == AdminMetric.products
+          ? ProductDetailsPage(product: Product.fromJson(data))
+          : ServiceDetailsPage(service: Service.fromJson(data));
+      await Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => detail));
+      if (_stillAuthorized()) _overviewKey.currentState?.refresh();
+    } catch (_) {
+      if (!_stillAuthorized()) return;
+      _showSnack('تعذر فتح التفاصيل، يمكنك إدارة المنشور من القائمة.',
+          isError: true);
+      _manage(kind, query: id);
+    }
+  }
+
+  Widget _editorial(AdminMetric metric, String id, String title) =>
+      EditorialAdminAction(
+        kind: metric == AdminMetric.products
+            ? EditorialListingKind.product
+            : EditorialListingKind.service,
+        listingId: id,
+        title: title,
+        stillAuthorized: _stillAuthorized,
+      );
+
   @override
   Widget build(BuildContext context) {
-    final authService = context.watch<EnhancedAuthService>();
-    final isAdmin = !authService.isGuest && authService.appUser?.isAdmin == true;
-
-    return DefaultTabController(
-      length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('لوحة تحكم المشرف'),
-          actions: [if (isAdmin) IconButton(
-            tooltip: 'استقبال طلبات الدعم',
-            icon: const Icon(Icons.support_agent),
-            onPressed: () => Navigator.push(context, MaterialPageRoute(
-              builder: (_) => const SupportReceiverPage())),
-          )],
-          bottom: const TabBar(
-            tabs: [
-              Tab(text: 'المستخدمون'),
-              Tab(text: 'المنتجات'),
-              Tab(text: 'الخدمات'),
-            ],
-          ),
-        ),
-        body: isAdmin ? _buildAdminBody() : _buildNoAccess(),
+    final auth = context.watch<EnhancedAuthService>();
+    final uid = !auth.isGuest && auth.user?.isAnonymous == false
+        ? auth.user?.uid
+        : null;
+    if (_roleUid != uid) {
+      _roleUid = uid;
+      _authorizedUid = null;
+      _roleStream = uid == null
+          ? null
+          : _firestore
+              .collection('users')
+              .doc(uid)
+              .snapshots(includeMetadataChanges: true);
+      _usersDocs.clear();
+      _usersInitialized = false;
+      _usersLastDoc = null;
+      _usersHasMore = true;
+      _usersLoading = false;
+      _usersLoadingMore = false;
+    }
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        key: ValueKey(uid),
+        stream: _roleStream,
+        builder: (context, snap) {
+          final role = snap.data;
+          final verified = uid != null &&
+              !snap.hasError &&
+              role != null &&
+              !role.metadata.isFromCache &&
+              !role.metadata.hasPendingWrites &&
+              role.data()?['isAdmin'] == true;
+          _authorizedUid = verified ? uid : null;
+          return Scaffold(
+            appBar: AppBar(
+              title: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('لوحة الأدمن',
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                    Text('لگطة · وصول المشرف فقط',
+                        style: TextStyle(fontSize: 11)),
+                  ]),
+              actions: [
+                if (verified)
+                  IconButton(
+                      tooltip: 'استقبال طلبات الدعم',
+                      icon: const Icon(Icons.support_agent),
+                      onPressed: _openSupport),
+                if (verified)
+                  IconButton(
+                      tooltip: 'إدارة الإعلانات',
+                      icon: const Icon(Icons.campaign_outlined),
+                      onPressed: _openAds),
+              ],
+              bottom: verified
+                  ? TabBar(
+                      controller: _tabs,
+                      isScrollable: true,
+                      tabAlignment: TabAlignment.start,
+                      indicatorColor: const Color(0xFF0C6476),
+                      tabs: const [
+                        Tab(text: 'نظرة عامة'),
+                        Tab(text: 'المستخدمون'),
+                        Tab(text: 'المنتجات'),
+                        Tab(text: 'الخدمات'),
+                      ],
+                    )
+                  : null,
+            ),
+            body: verified
+                ? _buildAdminBody()
+                : uid != null && snap.connectionState == ConnectionState.waiting
+                    ? const Center(child: CircularProgressIndicator())
+                    : _buildNoAccess(),
+          );
+        },
       ),
     );
   }
@@ -79,7 +223,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       child: Padding(
         padding: EdgeInsets.all(24),
         child: Text(
-          'لا توجد لديك صلاحية الوصول إلى لوحة الإدارة.',
+          'لا توجد صلاحية إدارة مؤكدة. تحقق من حسابك والاتصال بالإنترنت.',
           textAlign: TextAlign.center,
         ),
       ),
@@ -89,33 +233,45 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   Widget _buildAdminBody() {
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: TextField(
-            controller: _searchController,
-            decoration: InputDecoration(
-              hintText: 'بحث (الاسم، البريد، العنوان، المعرف)...',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: _searchController.text.isEmpty
-                  ? null
-                  : IconButton(
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() {});
-                      },
-                      icon: const Icon(Icons.clear),
-                    ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
+        if (_tabs.index != 0)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                hintText: 'بحث (الاسم، البريد، العنوان، المعرف)...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() {});
+                        },
+                        icon: const Icon(Icons.clear),
+                      ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
+              onChanged: (_) => setState(() {}),
             ),
-            onChanged: (_) => setState(() {}),
           ),
-        ),
         if (_isBusy) const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: TabBarView(
+            controller: _tabs,
             children: [
+              AdminOverviewPanel(
+                key: _overviewKey,
+                load: () => _overview.load(),
+                onManage: _manage,
+                onAds: _openAds,
+                onSupport: _openSupport,
+                onOpenListing: (item) => _openListing(item.kind, item.id),
+                editorialAction: (item) =>
+                    _editorial(item.kind, item.id, item.title),
+              ),
               _buildUsersTab(),
               _buildProductsTab(),
               _buildServicesTab(),
@@ -127,8 +283,14 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Widget _buildUsersTab() {
-    if (_usersLoading && !_usersInitialized) {
-      return const Center(child: CircularProgressIndicator());
+    if (!_usersInitialized) {
+      return Center(
+          child: _usersLoading
+              ? const CircularProgressIndicator()
+              : FilledButton.icon(
+                  onPressed: () => _loadUsers(reset: true),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('تحميل المستخدمين')));
     }
 
     final query = _searchController.text.trim().toLowerCase();
@@ -759,7 +921,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Future<void> _loadUsers({required bool reset}) async {
-    if ((_usersLoading && reset) || _usersLoadingMore) return;
+    if (!_stillAuthorized() || (_usersLoading && reset) || _usersLoadingMore)
+      return;
+    final requestUid = _authorizedUid;
 
     if (mounted) {
       setState(() {
@@ -784,7 +948,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
       final snap = await query.get();
       final docs = snap.docs;
 
-      if (!mounted) return;
+      if (!_stillAuthorized() || requestUid != _authorizedUid) return;
       setState(() {
         _usersInitialized = true;
         if (reset) {
@@ -803,7 +967,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     } catch (e) {
       _showSnack('تعذر تحميل المستخدمين: $e', isError: true);
     } finally {
-      if (mounted) {
+      if (mounted && requestUid == _authorizedUid) {
         setState(() {
           _usersLoading = false;
           _usersLoadingMore = false;
@@ -828,6 +992,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           return const Center(child: CircularProgressIndicator());
         }
 
+        if (snapshot.hasError)
+          return const Center(
+              child: Text('تعذر تحميل البيانات. تحقق من الصلاحيات والاتصال.'));
         final docs = snapshot.data?.docs ?? const [];
         final query = _searchController.text.trim().toLowerCase();
 
@@ -858,15 +1025,19 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               title: Text(name.isEmpty ? '(بدون عنوان)' : name),
               subtitle: Text('معرف البائع: $sellerId\n${doc.id}'),
               isThreeLine: true,
-              trailing: IconButton(
-                tooltip: 'حذف المنتج',
-                onPressed: () => _confirmDeleteCollectionItem(
-                  collection: 'products',
-                  docId: doc.id,
-                  label: name,
+              onTap: () => _openListing(AdminMetric.products, doc.id),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                _editorial(AdminMetric.products, doc.id, name),
+                IconButton(
+                  tooltip: 'حذف المنتج',
+                  onPressed: () => _confirmDeleteCollectionItem(
+                    collection: 'products',
+                    docId: doc.id,
+                    label: name,
+                  ),
+                  icon: const Icon(Icons.delete_outline, color: Colors.red),
                 ),
-                icon: const Icon(Icons.delete_outline, color: Colors.red),
-              ),
+              ]),
             );
           },
         );
@@ -885,6 +1056,9 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
           return const Center(child: CircularProgressIndicator());
         }
 
+        if (snapshot.hasError)
+          return const Center(
+              child: Text('تعذر تحميل البيانات. تحقق من الصلاحيات والاتصال.'));
         final docs = snapshot.data?.docs ?? const [];
         final query = _searchController.text.trim().toLowerCase();
 
@@ -915,15 +1089,19 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
               title: Text(title.isEmpty ? '(بدون عنوان)' : title),
               subtitle: Text('معرف المالك: $ownerId\n${doc.id}'),
               isThreeLine: true,
-              trailing: IconButton(
-                tooltip: 'حذف الخدمة',
-                onPressed: () => _confirmDeleteCollectionItem(
-                  collection: 'services',
-                  docId: doc.id,
-                  label: title,
+              onTap: () => _openListing(AdminMetric.services, doc.id),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                _editorial(AdminMetric.services, doc.id, title),
+                IconButton(
+                  tooltip: 'حذف الخدمة',
+                  onPressed: () => _confirmDeleteCollectionItem(
+                    collection: 'services',
+                    docId: doc.id,
+                    label: title,
+                  ),
+                  icon: const Icon(Icons.delete_outline, color: Colors.red),
                 ),
-                icon: const Icon(Icons.delete_outline, color: Colors.red),
-              ),
+              ]),
             );
           },
         );
@@ -932,6 +1110,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Future<void> _sendResetEmail(String email) async {
+    if (!_stillAuthorized()) return;
     try {
       await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
       _showSnack('تم إرسال رابط إعادة تعيين كلمة المرور إلى $email');
@@ -969,6 +1148,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     await _runBusy(() async {
       await _firestore.collection(collection).doc(docId).delete();
       _showSnack('تم حذف العنصر من $collectionLabel');
+      _overviewKey.currentState?.refresh();
     });
   }
 
@@ -1011,6 +1191,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
     await _runBusy(() async {
       await _deleteUserCompletelyByAdmin(userId);
       _showSnack('تم حذف المستخدم بالكامل');
+      _overviewKey.currentState?.refresh();
       await _loadUsers(reset: true);
     });
   }
@@ -1021,6 +1202,7 @@ class _AdminDashboardPageState extends State<AdminDashboardPage> {
   }
 
   Future<void> _runBusy(Future<void> Function() action) async {
+    if (!_stillAuthorized() || _isBusy) return;
     setState(() => _isBusy = true);
     try {
       await action();
