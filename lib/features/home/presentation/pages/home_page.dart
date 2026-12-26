@@ -31,6 +31,7 @@ import '../../../services/presentation/pages/services_page.dart';
 import '../../../services/presentation/pages/service_details_page.dart';
 import '../../../coins/pages/coin_wallet_page.dart';
 import '../../../coins/pages/treasure_map_page.dart';
+import '../../../coins/widgets/treasure_island_widgets.dart';
 import '../../../../core/services/coin_service.dart';
 
 enum _DiscoverPriceFilter {
@@ -67,6 +68,8 @@ class _HomePageState extends State<HomePage>
   Timer? _weeklyStayTimer;
   Duration _weeklyStayElapsed = Duration.zero;
   String _weeklyStayElapsedDayKey = '';
+  String? _weeklyStayUserId;
+  String? _weeklyStayLoadingUserId;
   bool _isWeeklyStayClaiming = false;
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
   _DiscoverTypeFilter _typeFilter = _DiscoverTypeFilter.both;
@@ -153,19 +156,55 @@ class _HomePageState extends State<HomePage>
   }
 
   Widget _buildGewinnePage(BuildContext context) {
-    final currentUserId = context.watch<EnhancedAuthService>().user?.uid;
-
+    final auth = context.watch<EnhancedAuthService>();
+    final uid = auth.user?.uid;
     return Scaffold(
-      appBar: CustomAppBar(title: 'اربح'),
-      body: currentUserId == null
-          ? Center(
-              child: Text(
-                'سجل الدخول لتبدأ خريطة الكنز',
-                style: AppTextStyles.bodyLarge,
+      appBar: CustomAppBar(title: _tr('اربح', 'Rewards')),
+      body: uid == null || auth.isGuest
+          ? Center(child: SingleChildScrollView(
+              padding: const EdgeInsets.all(18),
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(20),
+                    child: SizedBox(height: 310, width: double.infinity,
+                      child: Image.asset(treasureIslandAsset, fit: BoxFit.cover,
+                        alignment: Alignment.topCenter,
+                        errorBuilder: (_, __, ___) => const Center(
+                          child: Icon(Icons.emoji_events, size: 72, color: Color(0xFFF97316)))))),
+                  const SizedBox(height: 16),
+                  Text(_tr('ابدأ مغامرة جزيرة الكنز', 'Start your Treasure Island adventure'),
+                    textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 8),
+                  Text(_tr('سجّل الدخول حتى تكمل المحطات وتتابع تقدمك ومكافآتك.',
+                    'Sign in to complete tasks and track your rewards.'), textAlign: TextAlign.center),
+                  const SizedBox(height: 15),
+                  FilledButton.icon(onPressed: () => Navigator.pushNamed(context, '/auth'),
+                    icon: const Icon(Icons.login), label: Text(_tr('تسجيل الدخول', 'Sign in'))),
+                ]),
               ),
-            )
-          : TreasureMapPage(userId: currentUserId),
+            ))
+          : TreasureMapPage(
+              key: ValueKey('treasure-island:$uid'), userId: uid,
+              active: _currentIndex == 1, weeklyElapsed: _weeklyStayUserId == uid
+                ? _weeklyStayElapsed : Duration.zero,
+              weeklyTarget: _weeklyStayTarget, weeklyClaiming: _isWeeklyStayClaiming,
+              weeklyTimerReady: _weeklyStayUserId == uid && _weeklyStayElapsedDayKey == _todayKey(DateTime.now()),
+              onWeeklyClaim: (plan) => _claimWeeklyStayReward(context, uid, plan),
+              onTaskNavigate: _navigateTreasureTask,
+            ),
     );
+  }
+
+  void _navigateTreasureTask(String stationId) {
+    if (const {'name', 'governorate', 'photo'}.contains(stationId)) {
+      setState(() => _currentIndex = 4);
+      _syncWeeklyStayTimer();
+    } else if (const {'first_product', 'first_service', 'three_products'}.contains(stationId)) {
+      _showUploadDialog(context);
+    } else if (const {'first_favorite', 'five_favorites'}.contains(stationId)) {
+      setState(() => _currentIndex = 0);
+      _syncWeeklyStayTimer();
+    }
   }
 
   Future<void> _showInviteFriendDialog(
@@ -1238,6 +1277,7 @@ class _HomePageState extends State<HomePage>
     if (idx != null && mounted) {
       setState(() => _currentIndex = idx);
       HomePage.switchTab.value = null;
+      _syncWeeklyStayTimer();
     }
   }
 
@@ -1294,58 +1334,66 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> _loadWeeklyStayElapsed(String userId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final todayKey = _todayKey(DateTime.now());
-    final storedDayKey = prefs.getString('weekly_stay_elapsed_day_$userId');
-    final storedSeconds = storedDayKey == todayKey
-        ? (prefs.getInt('weekly_stay_elapsed_seconds_$userId') ?? 0)
-        : 0;
-    if (!mounted) return;
-    setState(() {
-      _weeklyStayElapsedDayKey = todayKey;
-      _weeklyStayElapsed = Duration(
-          seconds: math.min(storedSeconds, _weeklyStayTarget.inSeconds));
-    });
-    _syncWeeklyStayTimer();
+    if (_weeklyStayUserId == userId || _weeklyStayLoadingUserId == userId) return;
+    _weeklyStayLoadingUserId = userId;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final todayKey = _todayKey(DateTime.now());
+      final storedDayKey = prefs.getString('weekly_stay_elapsed_day_$userId');
+      final storedSeconds = storedDayKey == todayKey
+          ? (prefs.getInt('weekly_stay_elapsed_seconds_$userId') ?? 0)
+          : 0;
+      if (!mounted || context.read<EnhancedAuthService>().user?.uid != userId ||
+          context.read<EnhancedAuthService>().isGuest) return;
+      setState(() {
+        _weeklyStayUserId = userId;
+        _weeklyStayElapsedDayKey = todayKey;
+        _weeklyStayElapsed = Duration(seconds: storedSeconds.clamp(0, _weeklyStayTarget.inSeconds).toInt());
+      });
+      _syncWeeklyStayTimer();
+    } catch (error) {
+      debugPrint('Weekly reward progress unavailable: $error');
+    } finally {
+      if (_weeklyStayLoadingUserId == userId) _weeklyStayLoadingUserId = null;
+    }
   }
 
   Future<void> _persistWeeklyStayElapsed() async {
-    final userId = context.read<EnhancedAuthService>().user?.uid;
+    // Capture the owner and values before awaiting disk I/O, so a sign-out or
+    // account switch cannot accidentally transfer elapsed time to another user.
+    final userId = _weeklyStayUserId;
     if (userId == null) return;
+    final dayKey = _weeklyStayElapsedDayKey;
+    final seconds = _weeklyStayElapsed.inSeconds.clamp(0, _weeklyStayTarget.inSeconds).toInt();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      'weekly_stay_elapsed_day_$userId',
-      _weeklyStayElapsedDayKey.isEmpty
-          ? _todayKey(DateTime.now())
-          : _weeklyStayElapsedDayKey,
-    );
-    await prefs.setInt(
-      'weekly_stay_elapsed_seconds_$userId',
-      math.min(_weeklyStayElapsed.inSeconds, _weeklyStayTarget.inSeconds),
-    );
+    await prefs.setString('weekly_stay_elapsed_day_$userId', dayKey);
+    await prefs.setInt('weekly_stay_elapsed_seconds_$userId', seconds);
   }
 
   void _syncWeeklyStayTimer() {
-    if (!_refreshWeeklyStayForNewDay()) {
-      final hasUser = context.read<EnhancedAuthService>().user?.uid != null;
-      final isRewardsTabActive = _currentIndex == 1;
-      final shouldRun = mounted &&
-          hasUser &&
-          isRewardsTabActive &&
-          _appLifecycleState == AppLifecycleState.resumed &&
-          _weeklyStayElapsed < _weeklyStayTarget;
-      if (shouldRun) {
-        _startWeeklyStayTimer();
-      } else {
-        _stopWeeklyStayTimer(saveProgress: true);
+    if (!mounted) return;
+    final auth = context.read<EnhancedAuthService>();
+    final uid = auth.user?.uid;
+    if (uid == null || auth.isGuest) {
+      _stopWeeklyStayTimer(saveProgress: true);
+      return;
+    }
+    if (_weeklyStayUserId != uid) {
+      _stopWeeklyStayTimer(saveProgress: true);
+      if (_currentIndex == 1 && _weeklyStayLoadingUserId != uid) {
+        _loadWeeklyStayElapsed(uid);
       }
       return;
     }
-
-    if (mounted) {
-      setState(() {});
+    if (_refreshWeeklyStayForNewDay()) setState(() {});
+    final shouldRun = _currentIndex == 1 &&
+        _appLifecycleState == AppLifecycleState.resumed &&
+        _weeklyStayElapsed < _weeklyStayTarget;
+    if (shouldRun) {
+      _startWeeklyStayTimer();
+    } else {
+      _stopWeeklyStayTimer(saveProgress: true);
     }
-    _syncWeeklyStayTimer();
   }
 
   bool _refreshWeeklyStayForNewDay() {
@@ -1363,6 +1411,12 @@ class _HomePageState extends State<HomePage>
     if (_weeklyStayTimer != null) return;
     _weeklyStayTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) return;
+      final auth = context.read<EnhancedAuthService>();
+      if (_currentIndex != 1 || _appLifecycleState != AppLifecycleState.resumed ||
+          auth.isGuest || auth.user?.uid != _weeklyStayUserId) {
+        _stopWeeklyStayTimer(saveProgress: true);
+        return;
+      }
       if (_refreshWeeklyStayForNewDay()) {
         setState(() {});
       }
@@ -1414,6 +1468,10 @@ class _HomePageState extends State<HomePage>
     String userId,
     WeeklyStayPlanState planState,
   ) async {
+    final auth = context.read<EnhancedAuthService>();
+    if (_isWeeklyStayClaiming || _currentIndex != 1 || auth.isGuest ||
+        auth.user?.uid != userId || _weeklyStayUserId != userId ||
+        _weeklyStayElapsedDayKey != _todayKey(DateTime.now()) || planState.isCompleted) return;
     if (_weeklyStayElapsed < _weeklyStayTarget) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

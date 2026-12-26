@@ -13,11 +13,12 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: {channel: stable}
       - run: flutter pub get
-      - run: flutter test test/product_model_test.dart test/discover_quick_controls_test.dart test/editorial_picks_test.dart test/product_detail_gallery_test.dart test/product_detail_page_test.dart
+      - run: flutter test test/product_model_test.dart test/discover_quick_controls_test.dart test/editorial_picks_test.dart test/product_detail_gallery_test.dart test/product_detail_page_test.dart test/treasure_island_test.dart
       - run: flutter build web --release --base-href /Loqta/ --no-wasm-dry-run
       - name: Confirm exact artwork and no stale web startup source
         run: |
           cmp assets/StartLOQTA.jpeg build/web/assets/assets/StartLOQTA.jpeg
+          cmp assets/images/rewards_treasure_island.jpg build/web/assets/assets/images/rewards_treasure_island.jpg
           grep -q 'src="assets/assets/StartLOQTA.jpeg"' build/web/index.html
           ! grep -q 'splash/img/' build/web/index.html
 
