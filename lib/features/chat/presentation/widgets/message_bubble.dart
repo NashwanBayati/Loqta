@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../../core/utils/map_destination.dart';
+import '../../../../core/widgets/map_app_picker.dart';
 import '../../models/chat_message.dart';
 import 'private_chat_image.dart';
 import '../../constants/chat_constants.dart';
@@ -242,8 +244,15 @@ class MessageBubble extends StatelessWidget {
   Widget _buildLocationMessage(BuildContext context) {
     return InkWell(
       onTap: () {
-        if (message.latitude != null && message.longitude != null) {
-          _openMapApp(message.latitude!, message.longitude!);
+        final point = MapDestination.fromCoordinates(message.latitude, message.longitude) ??
+            MapDestination.fromText(message.text);
+        if (point != null) {
+          showMapAppPicker(context, point);
+        } else {
+          final uri = Uri.tryParse(message.text.trim());
+          if (uri != null && MapDestination.isTrustedMapLink(uri)) {
+            _launchExternalUri(uri);
+          }
         }
       },
       borderRadius: BorderRadius.circular(12),
@@ -314,7 +323,7 @@ class MessageBubble extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               Text(
-                'افتح في تطبيق الخرائط',
+                Localizations.localeOf(context).languageCode == 'ar' ? 'افتح في تطبيق الخرائط' : 'Open in maps',
                 style: TextStyle(
                   fontSize: 10,
                   color: isCurrentUser
@@ -329,17 +338,12 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Future<void> _openMapApp(double latitude, double longitude) async {
-    final uri = Uri.parse(
-      'https://www.google.com/maps/search/?api=1&query=$latitude,$longitude',
-    );
-    await _launchExternalUri(uri);
-  }
-
   Widget _buildTextOrLinks(BuildContext context) {
     final text = message.text.trim();
     final isWhatsAppLink = RegExp(r'^https://wa\.me/\+?[1-9][0-9]{6,14}$').hasMatch(text);
-    final mapUri = _extractMapUri(text);
+    final destination = MapDestination.fromText(text);
+    final rawUri = Uri.tryParse(text);
+    final mapUri = rawUri != null && MapDestination.isTrustedMapLink(rawUri) ? rawUri : null;
 
     if (isWhatsAppLink) {
       return InkWell(
@@ -370,10 +374,14 @@ class MessageBubble extends StatelessWidget {
           ],
         ),
       );
-    } else if (mapUri != null) {
+    } else if (destination != null || mapUri != null) {
       return InkWell(
         onTap: () async {
-          await _launchExternalUri(mapUri);
+          if (destination != null) {
+            await showMapAppPicker(context, destination);
+          } else {
+            await _launchExternalUri(mapUri!);
+          }
         },
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -382,7 +390,7 @@ class MessageBubble extends StatelessWidget {
             const SizedBox(width: 6),
             Flexible(
               child: Text(
-                'افتح الموقع على الخريطة',
+                Localizations.localeOf(context).languageCode == 'ar' ? 'افتح الموقع على الخريطة' : 'Open location on map',
                 style: TextStyle(
                   color: isCurrentUser
                       ? Theme.of(context).colorScheme.onPrimary
@@ -408,30 +416,6 @@ class MessageBubble extends StatelessWidget {
     }
   }
 
-  Uri? _extractMapUri(String text) {
-    if (text.isEmpty) return null;
-
-    final lower = text.toLowerCase();
-    if (lower.contains('google.com/maps') ||
-        lower.contains('maps.apple.com') ||
-        lower.startsWith('geo:')) {
-      return Uri.tryParse(text);
-    }
-
-    // Parse plain coordinates like: 33.3152, 44.3661
-    final coordRegex = RegExp(r'(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)');
-    final match = coordRegex.firstMatch(text);
-    if (match == null) return null;
-
-    final lat = double.tryParse(match.group(1)!);
-    final lng = double.tryParse(match.group(2)!);
-    if (lat == null || lng == null) return null;
-
-    return Uri.parse(
-      'https://www.google.com/maps/search/?api=1&query=$lat,$lng',
-    );
-  }
-
   Future<void> _launchExternalUri(Uri uri) async {
     try {
       final launched = await launchUrl(
@@ -439,10 +423,10 @@ class MessageBubble extends StatelessWidget {
         mode: LaunchMode.externalApplication,
       );
       if (!launched) {
-        debugPrint('Could not launch uri: $uri');
+        debugPrint('Could not launch external link');
       }
     } catch (e) {
-      debugPrint('Error launching uri $uri: $e');
+      debugPrint('Error launching external link');
     }
   }
 }

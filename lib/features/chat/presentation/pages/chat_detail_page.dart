@@ -5,6 +5,7 @@ import '../../../moderation/presentation/moderation_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/chat_service.dart';
+import '../../services/chat_performance.dart';
 import '../widgets/message_bubble.dart';
 import '../../models/chat_message.dart';
 import 'package:provider/provider.dart';
@@ -341,6 +342,16 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
       final user = context.read<EnhancedAuthService>().appUser;
       final oldContact = user?.hasWhatsApp == true
           ? WhatsAppNumber.parse(user?.phoneNumber ?? '') : null;
+      if (saved == null && _sessionWhatsApp == null) {
+        try {
+          final previous = await _chatService.findPreviousOwnWhatsAppLink(widget.chatId, widget.currentUserId);
+          if (!mounted || !_isSameSignedInUser) return;
+          if (previous != null) {
+            _sessionWhatsApp = WhatsAppNumber.parse('+${previous.split('/').last.replaceFirst('+', '')}');
+          }
+        } catch (_) { /* Recent messages and optional saved contact still work. */ }
+      }
+      if (!mounted || !_isSameSignedInUser) return;
       final initial = saved?.number ?? _sessionWhatsApp ?? oldContact;
       final choice = await showWhatsAppContactDialog(context,
         initial: initial, recipient: widget.otherUserName,
@@ -420,7 +431,16 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   late final ChatService _chatService;
-  late final Stream<List<ChatMessage>> _messagesStream;
+  late Stream<List<ChatMessage>> _messagesStream;
+  final _historyWindow = ChatHistoryWindow();
+
+  void _loadOlderMessages() {
+    if (!_isSameSignedInUser) return;
+    setState(() {
+      _historyWindow.expand();
+      _messagesStream = _chatService.getChatMessages(widget.chatId, limit: _historyWindow.limit);
+    });
+  }
   bool _sending = false;
 
   @override
@@ -435,7 +455,8 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
   }
 
   void _sendMessage() async {
-    final text = _messageController.text.trim();
+    final draft = _messageController.text;
+    final text = draft.trim();
     if (text.isEmpty || _sending || !_isSameSignedInUser || !_chatAllowed) return;
     setState(() => _sending = true);
     try {
@@ -447,16 +468,14 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
         text: text,
       );
       if (!mounted) return;
-      _messageController.clear();
-      // Nach unten scrollen
-      await Future.delayed(const Duration(milliseconds: 100));
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          0,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
+      // Do not erase a new draft typed while a previous send was pending.
+      if (_messageController.text == draft) _messageController.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.animateTo(0,
+              duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+        }
+      });
     } catch (e) {
       _notice(_tr('تعذر إرسال الرسالة.', 'Could not send message.'));
     } finally {
@@ -579,11 +598,14 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                       return Center(
                         child: Padding(
                           padding: const EdgeInsets.all(24),
-                          child: Text(
-                            isArabic
-                                ? 'تعذر تحميل الرسائل. حاول مرة أخرى.'
-                                : 'Could not load messages. Please try again.',
-                            textAlign: TextAlign.center,
+                          child: FilledButton.icon(
+                            onPressed: () => setState(() {
+                              _messagesStream = _chatService.getChatMessages(widget.chatId, limit: _historyWindow.limit);
+                            }),
+                            icon: const Icon(Icons.refresh),
+                            label: Text(isArabic
+                              ? 'تعذر تحميل الرسائل. أعد المحاولة'
+                              : 'Could not load messages. Retry'),
                           ),
                         ),
                       );
@@ -621,6 +643,8 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                         ),
                       );
                     }
+                    final loadingOlder = snapshot.connectionState == ConnectionState.waiting;
+                    final showOlder = loadingOlder || _historyWindow.canLoadMore(messages.length);
                     return ListView.builder(
                       controller: _scrollController,
                       reverse: true,
@@ -628,8 +652,20 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
                         vertical: 8,
                         horizontal: 8,
                       ),
-                      itemCount: messages.length,
+                      itemCount: messages.length + (showOlder ? 1 : 0),
                       itemBuilder: (context, index) {
+                        if (index == messages.length) {
+                          return Center(child: TextButton.icon(
+                            key: const ValueKey('load-older-messages'),
+                            onPressed: loadingOlder ? null : _loadOlderMessages,
+                            icon: loadingOlder
+                              ? const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2))
+                              : const Icon(Icons.history),
+                            label: Text(loadingOlder
+                              ? _tr('جاري تحميل الرسائل القديمة…','Loading older messages…')
+                              : _tr('عرض رسائل أقدم','Load older messages')),
+                          ));
+                        }
                         final msg = messages[index];
                         final isCurrentUser =
                             msg.senderId == widget.currentUserId;

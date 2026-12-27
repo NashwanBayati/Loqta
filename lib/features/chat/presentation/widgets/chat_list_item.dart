@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../../../../core/utils/map_destination.dart';
 
 String chatPreviewText(String lastMessage, {required bool isLocation, required bool arabic}) {
   final text = lastMessage.trim();
-  if (isLocation || text.startsWith('https://www.google.com/maps/') ||
-      text.startsWith('https://maps.google.com/')) return arabic ? '📍 موقع مشترك' : '📍 Shared location';
+  final uri = Uri.tryParse(text);
+  if (isLocation || MapDestination.fromText(text) != null ||
+      (uri != null && MapDestination.isTrustedMapLink(uri))) return arabic ? '📍 موقع مشترك' : '📍 Shared location';
   if (text.startsWith('https://wa.me/') || text == 'واتساب') {
     return arabic ? 'رقم واتساب مشترك' : 'Shared WhatsApp contact';
   }

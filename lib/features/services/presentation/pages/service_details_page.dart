@@ -10,6 +10,7 @@ import 'package:geolocator/geolocator.dart';
 import '../../../../core/models/service.dart';
 import '../../../../core/services/listing_links.dart';
 import '../../../../core/widgets/listing_share_sheet.dart';
+import '../../../../core/widgets/map_app_picker.dart';
 import '../../../../core/services/editorial_picks_service.dart';
 import '../../../../core/services/post_engagement_service.dart';
 import '../../../../core/widgets/editorial_admin_action.dart';
@@ -306,6 +307,7 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
                             Icons.location_on,
                             _tr(context, 'المدينة', 'City'),
                             getLocalizedCity(service.city, context)),
+                        PublicListingMapButton(latitude: service.locationLat, longitude: service.locationLng),
                         _buildInfoRow(context, Icons.cake,
                             _tr(context, 'العمر', 'Age'), '${service.age}'),
                         _buildInfoRow(
