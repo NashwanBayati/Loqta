@@ -90,6 +90,25 @@ void main() {
     expect(find.text('Waze'), findsOneWidget);
     expect(find.text('Google Maps'), findsOneWidget);
   });
+  testWidgets('legacy Google map text opens the provider chooser', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: MessageBubble(
+      message: ChatMessage(
+          id: 'm149',
+          chatId: 'demo',
+          senderId: 'sender',
+          senderName: 'Test',
+          text: 'https://www.google.com/maps/search/?api=1&query=33.3152,44.3661',
+          timestamp: DateTime(2026)),
+      isCurrentUser: true,
+      showAvatar: false,
+    ))));
+    await tester.tap(find.text('Open location on map'));
+    await tester.pumpAndSettle();
+    expect(find.text('Waze'), findsOneWidget);
+    expect(find.text('Google Maps'), findsOneWidget);
+  });
   testWidgets('public listing offers approximate area only', (tester) async {
     await tester.pumpWidget(const MaterialApp(
         home: Scaffold(
