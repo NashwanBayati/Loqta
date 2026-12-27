@@ -50,8 +50,43 @@ jobs:
           if not data.get("success") or project.get("name") != "loqta-site" or project.get("subdomain") != "loqta-site.pages.dev":
               raise SystemExit("The existing Cloudflare LOQTA project was not verified.")
           production = project.get("production_branch")
-          if not production or production == "loqta-web-preview":
+          if production != "main":
               raise SystemExit("Cannot safely identify a preview branch distinct from production.")
           print("Verified existing LOQTA project; production branch will not be modified.")
+          configs = project.get("deployment_configs") or {}
+          original_prod = configs.get("production")
+          old_preview = (configs.get("preview") or {}).get("env_vars") or {}
+          desired = {
+              "LOQTA_FIREBASE_PROJECT": {"type": "plain_text", "value": "nashwanapp-8c598"},
+              "LOQTA_PREVIEW_ORIGIN": {"type": "plain_text", "value": "https://loqta-web-preview.loqta-site.pages.dev"},
+              # Public Play app-signing certificate verified in the owner's Play Console.
+              # Preview only; not proof of installed native App Links.
+              "LOQTA_PLAY_SHA256": {"type": "plain_text", "value": "54:DC:AD:7D:16:00:9B:49:17:77:8B:42:6B:08:1C:C9:03:51:64:47:9D:CE:67:12:88:BE:39:77:D1:E8:B1:30"},
+          }
+          if any((old_preview.get(key) or {}).get("type") == "secret_text" for key in desired):
+              raise SystemExit("A target preview variable is currently secret; stop for review.")
+          changes = {key: value for key, value in desired.items() if old_preview.get(key) != value}
+          if changes:
+              payload = json.dumps({"deployment_configs": {"preview": {"env_vars": changes}}}).encode()
+              req = urllib.request.Request(url, data=payload, method="PATCH", headers={
+                  "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as res:
+                      result = json.load(res)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f"Preview-only binding update failed: HTTP {error.code}")
+              if not result.get("success"):
+                  raise SystemExit("Preview-only binding update was not confirmed.")
+          with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + token}), timeout=20) as res:
+              verified = json.load(res).get("result") or {}
+          actual = verified.get("deployment_configs") or {}
+          actual_preview = (actual.get("preview") or {}).get("env_vars") or {}
+          if verified.get("production_branch") != "main" or actual.get("production") != original_prod:
+              raise SystemExit("Production configuration differs; stop before deployment.")
+          if any((actual_preview.get(k) or {}).get("value") != v["value"] for k, v in desired.items()):
+              raise SystemExit("Preview-only bindings could not be verified.")
+          if any(actual_preview.get(k) != v for k,v in old_preview.items() if k not in desired):
+              raise SystemExit("An unrelated preview binding differs; stop before deployment.")
+          print("Verified three preview-only public bindings; production settings unchanged.")
           PY
           "$RUNNER_TEMP/loqta-wrangler/node_modules/.bin/wrangler" pages deploy ../build/cloudflare-pages --project-name=loqta-site --branch=loqta-web-preview
