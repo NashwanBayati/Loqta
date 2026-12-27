@@ -62,6 +62,11 @@ class _ChatListPageState extends State<ChatListPage> {
       body: StreamBuilder<Set<String>>(
         key: ValueKey('archived:$userId'), stream: _archiveStream,
         builder: (context, archive) {
+          // Always construct the chat stream while the archive stream loads.
+          // Archive filtering still waits for its result, but both reads start together.
+          return StreamBuilder<List<Chat>>(
+        key: ValueKey(userId), stream: _stream,
+        builder: (context, snapshot) {
           if (archive.connectionState == ConnectionState.waiting && !archive.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
@@ -71,9 +76,6 @@ class _ChatListPageState extends State<ChatListPage> {
               icon: const Icon(Icons.refresh), label: Text(_tr('تعذر التحميل، أعد المحاولة', 'Could not load messages. Retry'))));
           }
           final archived = archive.data ?? <String>{};
-          return StreamBuilder<List<Chat>>(
-        key: ValueKey(userId), stream: _stream,
-        builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
