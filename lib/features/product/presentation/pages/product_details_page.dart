@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import '../../../../core/models/product.dart';
 import '../../../../core/services/listing_links.dart';
 import '../../../../core/widgets/listing_share_sheet.dart';
+import '../../../../core/widgets/map_app_picker.dart';
 import '../../../../core/services/editorial_picks_service.dart';
 import '../../../../core/services/post_engagement_service.dart';
 import '../../../../core/services/product_service.dart';
@@ -323,6 +324,7 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                         const SizedBox(height: 10),
                         _buildInfoRow(context, Icons.location_on,
                             _tr('المدينة', 'City'), _cityLabel),
+                        PublicListingMapButton(latitude: widget.product.locationLat, longitude: widget.product.locationLng),
                         if (widget.product.category.isNotEmpty)
                           _buildInfoRow(
                               context,

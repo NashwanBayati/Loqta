@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/chat_message.dart';
 import '../constants/chat_constants.dart';
+import 'chat_performance.dart';
 
 /// Service for managing chat functionality
 /// Implements Singleton pattern to ensure single instance across the app
@@ -30,6 +31,36 @@ class ChatService {
   ChatService._internal();
 
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final _targets = ChatSendTargetCache();
+
+  void _rememberVerifiedChat(String senderId, String chatId, Map<String, dynamic> data) {
+    final auth = FirebaseAuth.instance.currentUser;
+    _targets.useAccount(auth?.uid);
+    if (auth == null || auth.isAnonymous || auth.uid != senderId) return;
+    final target = ChatSendTarget.fromData(data, senderId);
+    if (target != null) _targets.remember(senderId, chatId, target);
+  }
+
+  Future<ChatSendTarget> _resolveSendTarget(String chatId, String senderId) async {
+    final auth = FirebaseAuth.instance.currentUser;
+    _targets.useAccount(auth?.uid);
+    if (auth == null || auth.isAnonymous || auth.uid != senderId) {
+      throw StateError('Sign in before sending');
+    }
+    final cached = _targets.get(senderId, chatId);
+    if (cached != null) return cached;
+    final chatData = (await _firestore.collection(ChatConstants.chatsCollection).doc(chatId).get()).data();
+    if (chatData == null) throw StateError('Chat not found');
+    final target = ChatSendTarget.fromData(chatData, senderId);
+    if (target == null) throw StateError('Invalid chat participants');
+    if (target.needsBackfill) await _ensureChatFields(chatId, chatData);
+    final current = FirebaseAuth.instance.currentUser;
+    if (current == null || current.isAnonymous || current.uid != senderId) {
+      throw StateError('Account changed while preparing message');
+    }
+    _targets.remember(senderId, chatId, target.ready);
+    return target.ready;
+  }
 
   /// Get or create a chat between two users
   ///
@@ -60,7 +91,7 @@ class ChatService {
 
     if (!docSnapshot.exists) {
       final now = DateTime.now();
-      await chatDoc.set({
+      final newChatData = <String, dynamic>{
         ChatConstants.participantId1: userId1,
         ChatConstants.participantName1: userName1,
         ChatConstants.participantAvatar1: userAvatar1,
@@ -76,7 +107,10 @@ class ChatService {
         ChatConstants.productImageUrl: productImageUrl,
         ChatConstants.createdAt: now,
         ChatConstants.unreadCount: {userId1: 0, userId2: 0},
-      });
+      };
+      await chatDoc.set(newChatData);
+      final sender = FirebaseAuth.instance.currentUser?.uid;
+      if (sender != null) _rememberVerifiedChat(sender, chatId, newChatData);
     } else {
       // Backfill newer fields for existing chats created before this schema update.
       final data = docSnapshot.data() ?? <String, dynamic>{};
@@ -90,6 +124,8 @@ class ChatService {
       if (updates.isNotEmpty) {
         await chatDoc.update(updates);
       }
+      final sender = FirebaseAuth.instance.currentUser?.uid;
+      if (sender != null) _rememberVerifiedChat(sender, chatId, {...data, ...updates});
     }
 
     return chatId;
@@ -107,7 +143,7 @@ class ChatService {
       collection.where(ChatConstants.participantId1, isEqualTo: userId),
       collection.where(ChatConstants.participantId2, isEqualTo: userId),
     ];
-    final sources = <int, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+    final sources = <int, List<Chat>>{};
     final subscriptions = <StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>[];
     late StreamController<List<Chat>> controller;
     controller = StreamController<List<Chat>>(onListen: () {
@@ -115,14 +151,16 @@ class ChatService {
         final source = index;
         subscriptions.add(queries[index].snapshots().listen((snap) {
           if (controller.isClosed) return;
-          sources[source] = snap.docs;
-          if (sources.length != queries.length) return;
-          final merged = {for (final docs in sources.values)
-            for (final doc in docs) doc.id: doc};
           try {
-            final chats = merged.values.map((doc) => Chat.fromJson(doc.id, doc.data())).toList()
-              ..sort((a,b) => b.lastMessageTime.compareTo(a.lastMessageTime));
-            controller.add(chats);
+            // Reinsert the updated source last so equal timestamps use the
+            // most recently received unread count/metadata.
+            sources.remove(source);
+            sources[source] = snap.docs.map((doc) {
+              _rememberVerifiedChat(userId, doc.id, doc.data());
+              return Chat.fromJson(doc.id, doc.data());
+            }).toList();
+            final chats = mergeAvailableChats(sources, queries.length);
+            if (chats != null) controller.add(chats);
           } catch (e, stack) {
             controller.addError(e, stack);
           }
@@ -139,18 +177,38 @@ class ChatService {
   /// Get messages for a specific chat
   ///
   /// Returns a stream of messages ordered by timestamp (newest first)
-  Stream<List<ChatMessage>> getChatMessages(String chatId) {
+  Stream<List<ChatMessage>> getChatMessages(String chatId, {int limit = ChatHistoryWindow.pageSize}) {
+    if (limit < 1) throw ArgumentError.value(limit, 'limit');
     return _firestore
         .collection(ChatConstants.chatsCollection)
         .doc(chatId)
         .collection(ChatConstants.messagesCollection)
         .orderBy(ChatConstants.timestamp, descending: true)
+        .limit(limit)
         .snapshots()
         .map((snapshot) {
       return snapshot.docs
           .map((doc) => ChatMessage.fromJson(doc.id, doc.data()))
           .toList();
     });
+  }
+
+  /// Keep the optional previously shared WhatsApp number available even when
+  /// its message is beyond the latest history window. Only search this chat's
+  /// WhatsApp links when requested, and only return the caller's own message.
+  Future<String?> findPreviousOwnWhatsAppLink(String chatId, String userId) async {
+    final auth = FirebaseAuth.instance.currentUser;
+    if (auth == null || auth.isAnonymous || auth.uid != userId) return null;
+    final result = await _firestore.collection(ChatConstants.chatsCollection)
+        .doc(chatId).collection(ChatConstants.messagesCollection)
+        .where(ChatConstants.text, isGreaterThanOrEqualTo: 'https://wa.me/')
+        .where(ChatConstants.text, isLessThan: 'https://wa.me0').get();
+    if (FirebaseAuth.instance.currentUser?.uid != userId) return null;
+    final matching = result.docs.map((d) => ChatMessage.fromJson(d.id,d.data()))
+        .where((m) => m.senderId == userId &&
+          RegExp(r'^https://wa\.me/\+?[1-9][0-9]{6,14}$').hasMatch(m.text.trim()))
+        .toList()..sort((a,b) => b.timestamp.compareTo(a.timestamp));
+    return matching.isEmpty ? null : matching.first.text.trim();
   }
 
   /// Backfill missing fields in old chat documents
@@ -210,40 +268,9 @@ class ChatService {
     try {
       final timestamp = DateTime.now();
 
-      // Get chat document to find the receiver
-      final chatDoc = await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .get();
-
-      final chatData = chatDoc.data();
-      if (chatData == null) {
-        throw Exception('Chat not found');
-      }
-
-      // Ensure chat has all required fields (backfill old chats)
-      await _ensureChatFields(chatId, chatData);
-
-      // Find the receiver (the other participant)
-      // After backfill, participant_ids should exist
-      var participantIds =
-          (chatData[ChatConstants.participantIds] as List<dynamic>?) ?? [];
-
-      // If still empty, get from individual fields
-      if (participantIds.isEmpty) {
-        final p1 = chatData[ChatConstants.participantId1];
-        final p2 = chatData[ChatConstants.participantId2];
-        if (p1 != null && p2 != null) {
-          participantIds = [p1, p2];
-        }
-      }
-
-      final receiverId = participantIds.firstWhere(
-        (id) => id != senderId,
-        orElse: () => null,
-      );
-
-      final chatRef = chatDoc.reference;
+      final target = await _resolveSendTarget(chatId, senderId);
+      final receiverId = target.receiverId;
+      final chatRef = _firestore.collection(ChatConstants.chatsCollection).doc(chatId);
       final batch = _firestore.batch();
       batch.set(chatRef.collection(ChatConstants.messagesCollection).doc(), {
         ChatConstants.chatId: chatId,
@@ -255,21 +282,18 @@ class ChatService {
         ChatConstants.isLocation: false,
         ChatConstants.isImage: false,
         ChatConstants.imagePaths: const <String>[],
-        if (chatData['chat_type'] != 'support') 'receiverId': receiverId,
+        if (!target.isSupport) 'receiverId': receiverId,
       });
 
       // Update last message in chat and increment unread count for receiver
       final updates = {
-        ChatConstants.lastMessage: chatData['chat_type'] == 'support' ? 'رسالة دعم جديدة' : text,
+        ChatConstants.lastMessage: target.isSupport ? 'رسالة دعم جديدة' : text,
         ChatConstants.lastMessageTime: timestamp,
         ChatConstants.isLocationMessage: false,
       };
 
       // Increment unread count for receiver
-      if (receiverId != null) {
-        updates['${ChatConstants.unreadCount}.$receiverId'] =
-            FieldValue.increment(1);
-      }
+      updates['${ChatConstants.unreadCount}.$receiverId'] = FieldValue.increment(1);
 
       batch.update(chatRef, updates);
       await batch.commit();
@@ -333,19 +357,8 @@ class ChatService {
     Map<String, dynamic>? location,
   }) async {
     final chatRef = _firestore.collection(ChatConstants.chatsCollection).doc(chatId);
-    final chatData = (await chatRef.get()).data();
-    if (chatData == null) throw StateError('Chat not found');
-    var participants = (chatData[ChatConstants.participantIds] as List<dynamic>? ?? [])
-        .whereType<String>().toSet();
-    if (participants.isEmpty) {
-      participants = [chatData[ChatConstants.participantId1], chatData[ChatConstants.participantId2]]
-          .whereType<String>().toSet();
-    }
-    if (participants.length != 2 || !participants.contains(senderId)) {
-      throw StateError('Invalid chat participants');
-    }
-    final receiver = participants.firstWhere((id) => id != senderId);
-    await _ensureChatFields(chatId, chatData);
+    final target = await _resolveSendTarget(chatId, senderId);
+    final receiver = target.receiverId;
     final timestamp = DateTime.now();
     final batch = _firestore.batch();
     batch.set(chatRef.collection(ChatConstants.messagesCollection).doc(), {
@@ -361,7 +374,7 @@ class ChatService {
       if (location != null) ...location,
     });
     batch.update(chatRef, {
-      ChatConstants.lastMessage: summary,
+      ChatConstants.lastMessage: target.isSupport ? 'رسالة دعم جديدة' : summary,
       ChatConstants.lastMessageTime: timestamp,
       ChatConstants.isLocationMessage: location != null,
       '${ChatConstants.unreadCount}.$receiver': FieldValue.increment(1),
@@ -391,30 +404,9 @@ class ChatService {
     final trimmedCaption = caption?.trim() ?? '';
 
     try {
-      // Get chat document to find the receiver
-      final chatDoc = await _firestore
-          .collection(ChatConstants.chatsCollection)
-          .doc(chatId)
-          .get();
-
-      final chatData = chatDoc.data();
-      if (chatData == null) {
-        throw Exception('Chat not found');
-      }
-
-      // Ensure chat has required fields (participant_ids and unread_count)
-      await _ensureChatFields(chatId, chatData);
-
-      // Find the receiver (the other participant)
-      final participantIds =
-          (chatData[ChatConstants.participantIds] as List<dynamic>?) ??
-            [chatData[ChatConstants.participantId1], chatData[ChatConstants.participantId2]];
-      final receiverId = participantIds.firstWhere(
-        (id) => id != senderId,
-        orElse: () => null,
-      );
-
-      final chatRef = chatDoc.reference;
+      final target = await _resolveSendTarget(chatId, senderId);
+      final receiverId = target.receiverId;
+      final chatRef = _firestore.collection(ChatConstants.chatsCollection).doc(chatId);
       final batch = _firestore.batch();
       batch.set(chatRef.collection(ChatConstants.messagesCollection).doc(), {
         ChatConstants.chatId: chatId,
@@ -432,16 +424,13 @@ class ChatService {
           cappedPaths.length == 1 ? '📷 صورة' : '📷 ${cappedPaths.length} صور';
 
       final updates = {
-        ChatConstants.lastMessage: chatData['chat_type'] == 'support' ? 'رسالة دعم جديدة' : lastMessage,
+        ChatConstants.lastMessage: target.isSupport ? 'رسالة دعم جديدة' : lastMessage,
         ChatConstants.lastMessageTime: timestamp,
         ChatConstants.isLocationMessage: false,
       };
 
       // Increment unread count for receiver
-      if (receiverId != null) {
-        updates['${ChatConstants.unreadCount}.$receiverId'] =
-            FieldValue.increment(1);
-      }
+      updates['${ChatConstants.unreadCount}.$receiverId'] = FieldValue.increment(1);
 
       batch.update(chatRef, updates);
       await batch.commit();
