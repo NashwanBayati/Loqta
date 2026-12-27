@@ -89,4 +89,4 @@ jobs:
               raise SystemExit("An unrelated preview binding differs; stop before deployment.")
           print("Verified three preview-only public bindings; production settings unchanged.")
           PY
-          "$RUNNER_TEMP/loqta-wrangler/node_modules/.bin/wrangler" pages deploy ../build/cloudflare-pages --project-name=loqta-site --branch=loqta-web-preview
+          "$RUNNER_TEMP/loqta-wrangler/node_modules/.bin/wrangler" pages deploy ../build/cloudflare-pages --project-name=loqta-site --branch=loqta-web-preview --commit-hash "$GITHUB_SHA" --commit-dirty=false

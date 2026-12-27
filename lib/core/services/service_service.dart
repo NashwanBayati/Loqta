@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/service.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'image_compression_service.dart';
+import 'listing_photo_upload.dart';
 
 class ServiceService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -77,37 +79,23 @@ class ServiceService {
 
   Future<void> createService(Service service) async {
     final doc = _servicesRef.doc();
-    // --- NEU: Upload Bilder zu Firebase Storage und speichere Download-URLs ---
-    List<String> uploadedImageUrls = [];
-    String discoverThumbUrl = '';
-    if (service.images.isNotEmpty && service.ownerId.isNotEmpty) {
-      for (int i = 0; i < service.images.length; i++) {
-        final localPath = service.images[i];
-        if (localPath.startsWith('http')) {
-          uploadedImageUrls.add(localPath);
-          if (i == 0 && discoverThumbUrl.isEmpty) {
-            discoverThumbUrl = localPath;
-          }
-        } else if (localPath.isNotEmpty) {
-          final fileName = 'service_${doc.id}_$i.jpg';
-          final downloadUrl = await _uploadImageToStorage(
-            localPath: localPath,
-            storagePath: 'services/${service.ownerId}/${doc.id}/$fileName',
-            tempTag: 'service_${doc.id}_$i',
-          );
-          uploadedImageUrls.add(downloadUrl);
-
-          if (i == 0) {
-            discoverThumbUrl = await _uploadDiscoverThumbnailToStorage(
-              localPath: localPath,
-              storagePath:
-                  'services/${service.ownerId}/${doc.id}/service_${doc.id}_thumb.jpg',
-              tempTag: 'service_${doc.id}_thumb',
-            );
-          }
-        }
-      }
-    }
+    if (service.ownerId.isEmpty) throw StateError('Missing service owner');
+    final photos = await uploadListingPhotos(
+      paths: service.images,
+      reuseCoverForThumbnail: kIsWeb,
+      uploadOriginal: (path, i) => _uploadImageToStorage(
+        localPath: path,
+        storagePath: 'services/${service.ownerId}/${doc.id}/service_${doc.id}_$i.jpg',
+        tempTag: 'service_${doc.id}_$i',
+      ),
+      uploadThumbnail: (path) => _uploadDiscoverThumbnailToStorage(
+        localPath: path,
+        storagePath: 'services/${service.ownerId}/${doc.id}/service_${doc.id}_thumb.jpg',
+        tempTag: 'service_${doc.id}_thumb',
+      ),
+    );
+    final uploadedImageUrls = photos.urls;
+    final discoverThumbUrl = photos.thumbnailUrl;
 
     await doc.set({
       'id': doc.id,

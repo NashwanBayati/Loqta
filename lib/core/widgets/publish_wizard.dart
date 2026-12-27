@@ -110,7 +110,7 @@ class _PublishWizardFrameState extends State<PublishWizardFrame> {
                     ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         const SizedBox(width: 18, height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2)),
-                        const SizedBox(width: 7), Flexible(child: Text(tr('جاري الحفظ…', 'Saving…'))),
+                        const SizedBox(width: 7), Flexible(child: Text(step == 3 ? tr('جاري رفع الصور وحفظ الإعلان…', 'Uploading photos and saving…') : tr('جاري الحفظ…', 'Saving…'))),
                       ])
                     : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                         Flexible(child: Text(nextText, textAlign: TextAlign.center,

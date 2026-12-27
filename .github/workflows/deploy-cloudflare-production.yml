@@ -1,0 +1,98 @@
+name: Deploy LOQTA Cloudflare production (approved release)
+# Production is not tied to main pushes or PRs. Advance the dedicated release
+# branch only after the owner has approved the exact tested preview release.
+on:
+  push:
+    branches: [nono/loqta-cloudflare-production-go]
+permissions:
+  contents: read
+concurrency:
+  group: loqta-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.10'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm --prefix deeplink-web test
+      - run: bash scripts/build-cloudflare-web.sh
+      - name: Install pinned Wrangler without account credentials
+        run: npm install --prefix "$RUNNER_TEMP/loqta-wrangler" --no-audit --no-fund wrangler@4.177.0
+      - name: Verify tested preview and production rollback target
+        working-directory: deeplink-web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, urllib.request, urllib.error
+          token = os.environ.get("CLOUDFLARE_API_TOKEN")
+          account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+          commit = os.environ.get("GITHUB_SHA", "")
+          if not token or not re.fullmatch(r"[a-fA-F0-9]{32}", account) or not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+              raise SystemExit("Required account or release information is missing.")
+          url = f"https://api.cloudflare.com/client/v4/accounts/{account}/pages/projects/loqta-site"
+          def call(suffix="", method="GET", body=None):
+              req=urllib.request.Request(url+suffix,method=method,
+                  headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+                  data=json.dumps(body).encode() if body is not None else None)
+              try:
+                  with urllib.request.urlopen(req,timeout=30) as res: data=json.load(res)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f"Cloudflare API request failed: HTTP {error.code}")
+              if not data.get("success"): raise SystemExit("Cloudflare API action was not confirmed.")
+              return data.get("result")
+          project=call()
+          if project.get("name")!="loqta-site" or project.get("subdomain")!="loqta-site.pages.dev" or project.get("production_branch")!="main":
+              raise SystemExit("Existing production project/branch mismatch.")
+          deployments=call("/deployments?env=preview&page=1&per_page=25") or []
+          def matching(d):
+              meta=(d.get("deployment_trigger") or {}).get("metadata") or {}
+              return (d.get("environment")=="preview" and meta.get("branch")=="loqta-web-preview"
+                      and meta.get("commit_hash","").lower()==commit.lower()
+                      and (d.get("latest_stage") or {}).get("status")=="success")
+          if not any(matching(d) for d in deployments):
+              raise SystemExit("No successful preview deployment of this exact commit; stop.")
+          prior=project.get("canonical_deployment") or {}
+          prior_id=prior.get("id")
+          if not prior_id or prior.get("environment")!="production" or (prior.get("latest_stage") or {}).get("status")!="success":
+              raise SystemExit("Cannot verify a successful prior production deployment for rollback.")
+          print("Verified exact tested preview; previous production rollback deployment ID:",prior_id)
+          configs=project.get("deployment_configs") or {}
+          old_preview=configs.get("preview")
+          old_prod=(configs.get("production") or {}).get("env_vars") or {}
+          desired={
+              "LOQTA_FIREBASE_PROJECT":{"type":"plain_text","value":"nashwanapp-8c598"},
+              # Public Play app-signing certificate verified in Play Console.
+              # This is not a claim that an installed native build is verified.
+              "LOQTA_PLAY_SHA256":{"type":"plain_text","value":"54:DC:AD:7D:16:00:9B:49:17:77:8B:42:6B:08:1C:C9:03:51:64:47:9D:CE:67:12:88:BE:39:77:D1:E8:B1:30"},
+          }
+          if any((old_prod.get(key) or {}).get("type")=="secret_text" for key in desired):
+              raise SystemExit("A target production variable is currently secret; stop for review.")
+          changes={k:v for k,v in desired.items() if old_prod.get(k)!=v}
+          if changes:
+              call(method="PATCH",body={"deployment_configs":{"production":{"env_vars":changes}}})
+          verified=call()
+          actual=verified.get("deployment_configs") or {}
+          prod=(actual.get("production") or {}).get("env_vars") or {}
+          if verified.get("production_branch")!="main" or actual.get("preview")!=old_preview:
+              raise SystemExit("An unrelated preview or branch configuration differs; stop.")
+          if (verified.get("canonical_deployment") or {}).get("id")!=prior_id:
+              raise SystemExit("Production deployment changed concurrently; stop.")
+          if any((prod.get(k) or {}).get("value")!=v["value"] for k,v in desired.items()):
+              raise SystemExit("Required production public bindings were not verified.")
+          if any(prod.get(k)!=v for k,v in old_prod.items() if k not in desired):
+              raise SystemExit("An unrelated production binding differs; stop.")
+          print("Verified production public Firebase and signing-certificate bindings; preview unchanged.")
+          PY
+          "$RUNNER_TEMP/loqta-wrangler/node_modules/.bin/wrangler" pages deploy ../build/cloudflare-pages --project-name=loqta-site --branch=main --commit-hash "$GITHUB_SHA" --commit-dirty=false
