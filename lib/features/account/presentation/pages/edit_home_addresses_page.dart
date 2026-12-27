@@ -8,6 +8,8 @@ import '../../../../core/services/enhanced_auth_service.dart';
 
 import '../../../../core/constants/iraq_governorates.dart';
 import '../../../../core/services/saved_location_store.dart';
+import '../../../../core/utils/map_destination.dart';
+import '../../../../core/widgets/map_app_picker.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
 
 class EditHomeAddressesPage extends StatefulWidget {
@@ -69,11 +71,13 @@ class _EditHomeAddressesPageState extends State<EditHomeAddressesPage> {
   }
 
   Future<void> _openMap({double? lat, double? lng}) async {
-    final url = lat != null && lng != null
-        ? Uri.https('www.google.com', '/maps/search/', {
-            'api': '1', 'query': '$lat,$lng',
-          })
-        : Uri.parse('https://www.google.com/maps/');
+    if (lat != null && lng != null) {
+      final point = MapDestination.fromCoordinates(lat, lng);
+      if (point != null) await showMapAppPicker(context, point);
+      return;
+    }
+    // The manual setup instructions require a map that can copy pin coordinates.
+    final url = Uri.parse('https://www.google.com/maps/');
     try {
       if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
         _message(_tr('تعذر فتح الخريطة.', 'Unable to open the map.'));
