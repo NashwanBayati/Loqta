@@ -1,5 +1,6 @@
 name: Validate Android release candidate (no store upload)
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
     paths:
