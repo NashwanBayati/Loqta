@@ -5,6 +5,7 @@ import '../models/product.dart';
 import 'discover_ranking_service.dart';
 import 'post_engagement_service.dart';
 import 'image_compression_service.dart';
+import 'listing_photo_upload.dart';
 import '../../features/chat/services/chat_service.dart';
 
 class ProductService extends ChangeNotifier {
@@ -61,61 +62,28 @@ class ProductService extends ChangeNotifier {
       // Generate product ID
       final productId = _firestore.collection('products').doc().id;
 
-      // --- Upload all images to Firebase Storage and get download URLs ---
-      List<String> uploadedImageUrls = [];
-      String discoverThumbUrl = '';
-      if (images.isNotEmpty && sellerId.isNotEmpty) {
-        for (int i = 0; i < images.length; i++) {
-          final localPath = images[i];
-          if (localPath.startsWith('http')) {
-            // Already a remote URL (e.g. editing), keep it as is.
-            uploadedImageUrls.add(localPath);
-            if (i == 0 && discoverThumbUrl.isEmpty) {
-              discoverThumbUrl = localPath;
-            }
-          } else if (localPath.isNotEmpty) {
-            final fileName = 'product_${productId}_$i.jpg';
-            final downloadUrl = await _uploadImageToStorage(
-              localPath: localPath,
-              storagePath: 'products/$sellerId/$productId/$fileName',
-              tempTag: 'product_${productId}_$i',
-            );
-            uploadedImageUrls.add(downloadUrl);
-
-            if (i == 0) {
-              discoverThumbUrl = await _uploadDiscoverThumbnailToStorage(
-                localPath: localPath,
-                storagePath:
-                    'products/$sellerId/$productId/product_${productId}_thumb.jpg',
-                tempTag: 'product_${productId}_thumb',
-              );
-            }
-          }
-        }
+      // Upload at most two originals concurrently, retaining the selected order.
+      // Web picker output already serves as the thumbnail without a duplicate upload.
+      final photoPaths = images.isNotEmpty ? images : [imageUrl];
+      if (sellerId.isEmpty || !photoPaths.any((path) => path.trim().isNotEmpty)) {
+        throw Exception('اختر صورة واحدة على الأقل');
       }
-
-      // Fallback: if no images uploaded, try to upload main imageUrl
-      if (uploadedImageUrls.isEmpty &&
-          imageUrl.isNotEmpty &&
-          !imageUrl.startsWith('http')) {
-        try {
-          final mainUrl = await _uploadImageToStorage(
-            localPath: imageUrl,
-            storagePath:
-                'products/$sellerId/$productId/product_${productId}_main.jpg',
-            tempTag: 'product_${productId}_main',
-          );
-          uploadedImageUrls.add(mainUrl);
-          discoverThumbUrl = await _uploadDiscoverThumbnailToStorage(
-            localPath: imageUrl,
-            storagePath:
-                'products/$sellerId/$productId/product_${productId}_thumb.jpg',
-            tempTag: 'product_${productId}_thumb',
-          );
-        } catch (e) {
-          debugPrint('[STORAGE] Main image upload failed: $e');
-        }
-      }
+      final photos = await uploadListingPhotos(
+        paths: photoPaths,
+        reuseCoverForThumbnail: kIsWeb,
+        uploadOriginal: (path, i) => _uploadImageToStorage(
+          localPath: path,
+          storagePath: 'products/$sellerId/$productId/product_${productId}_$i.jpg',
+          tempTag: 'product_${productId}_$i',
+        ),
+        uploadThumbnail: (path) => _uploadDiscoverThumbnailToStorage(
+          localPath: path,
+          storagePath: 'products/$sellerId/$productId/product_${productId}_thumb.jpg',
+          tempTag: 'product_${productId}_thumb',
+        ),
+      );
+      final uploadedImageUrls = photos.urls;
+      final discoverThumbUrl = photos.thumbnailUrl;
 
       final mergedAttributes =
           Map<String, dynamic>.from(attributes ?? const {});
@@ -203,8 +171,11 @@ class ProductService extends ChangeNotifier {
             'relevanceScore': 50, 'freshnessScore': 0, 'qualityScore': 0,
             'engagementScore': 0, 'ratingScore': 0, 'discoverScore': 0,
           }));
-      await fetchProducts();
-
+      // The server write has completed. Update Discover immediately instead
+      // of waiting for two expensive, redundant full-collection downloads.
+      _products = [product, ..._products.where((item) => item.id != productId)];
+      _products.sort((a, b) => b.discoverScore.compareTo(a.discoverScore));
+      notifyListeners();
       return true;
     } catch (e) {
       _errorMessage = e.toString().replaceFirst('Exception: ', '');

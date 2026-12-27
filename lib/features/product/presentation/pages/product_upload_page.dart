@@ -374,10 +374,9 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
 
       if (!mounted) return;
       if (success) {
-        // A successful post is committed before the independent refresh/reward.
-        // A failure in either post-success task must not create another listing.
+        // A successful post is committed and available in the local Discover cache.
+        // The user can leave immediately; the trusted reward runs independently.
         setState(() => _committed = true);
-        try { await productService.fetchProducts(); } catch (_) { /* refresh can retry elsewhere */ }
         // The authoritative onCreate trigger grants the genuine listing reward.
         if (!mounted) return;
         _notify(_tr('تم رفع المنتج بنجاح!', 'Product posted successfully!'));
