@@ -33,6 +33,7 @@ dependencies:
   provider: ^6.0.5
   shared_preferences: ^2.2.15
   image_picker: ^1.0.0
+  image: 4.8.0
   crypto: ^3.0.3
 
   # Icons and location

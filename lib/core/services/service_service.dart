@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/service.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -82,7 +81,7 @@ class ServiceService {
     if (service.ownerId.isEmpty) throw StateError('Missing service owner');
     final photos = await uploadListingPhotos(
       paths: service.images,
-      reuseCoverForThumbnail: kIsWeb,
+      reuseCoverForThumbnail: false,
       uploadOriginal: (path, i) => _uploadImageToStorage(
         localPath: path,
         storagePath: 'services/${service.ownerId}/${doc.id}/service_${doc.id}_$i.jpg',
@@ -158,12 +157,17 @@ class ServiceService {
         imageUrls.add(downloadUrl);
 
         if (i == 0) {
-          discoverThumbUrl = await _uploadDiscoverThumbnailToStorage(
-            localPath: path,
-            storagePath:
-                'services/${service.ownerId}/${service.id}/service_${service.id}_thumb.jpg',
-            tempTag: 'service_${service.id}_thumb',
-          );
+          discoverThumbUrl = downloadUrl;
+          try {
+            discoverThumbUrl = await _uploadDiscoverThumbnailToStorage(
+              localPath: path,
+              storagePath:
+                  'services/${service.ownerId}/${service.id}/service_${service.id}_thumb.jpg',
+              tempTag: 'service_${service.id}_thumb',
+            );
+          } catch (_) {
+            // Reuse the already uploaded, compressed cover if optional thumbnail fails.
+          }
         }
       }
     }

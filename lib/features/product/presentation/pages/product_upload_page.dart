@@ -144,11 +144,11 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
       final List<XFile> images;
       if (camera) {
         final photo = widget.pickCamera != null ? await widget.pickCamera!() : await _imagePicker.pickImage(
-          source: ImageSource.camera, maxWidth: 1024, maxHeight: 1024, imageQuality: 80);
+          source: ImageSource.camera, maxWidth: 1600, maxHeight: 1600, imageQuality: 100);
         images = photo == null ? [] : [photo];
       } else {
         images = widget.pickGallery != null ? await widget.pickGallery!() : await _imagePicker.pickMultiImage(
-          maxWidth: 1024, maxHeight: 1024, imageQuality: 80);
+          maxWidth: 1600, maxHeight: 1600, imageQuality: 100);
       }
       if (!mounted) return;
       final remaining = 3 - _selectedImages.length;
@@ -382,7 +382,9 @@ class _ProductUploadPageState extends State<ProductUploadPage> {
         _notify(_tr('تم رفع المنتج بنجاح!', 'Product posted successfully!'));
         Navigator.pop(context);
       } else {
-        _notify(productService.errorMessage ?? _tr('خطأ في الرفع', 'Upload failed'), error: true);
+        _notify(productService.imagePreparationError?.message(
+          arabic: Localizations.localeOf(context).languageCode == 'ar',
+        ) ?? productService.errorMessage ?? _tr('خطأ في الرفع', 'Upload failed'), error: true);
       }
     } catch (_) {
       if (mounted && !_committed) _notify(_tr('تعذر رفع المنتج، حاول مرة أخرى', 'Could not post product; try again.'), error: true);
