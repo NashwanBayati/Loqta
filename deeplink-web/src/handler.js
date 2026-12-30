@@ -114,13 +114,15 @@ async function listing(kind,id,env,fetcher,now) {
   if(f.isInStock===false) return {status:410};
   const title=publicText(kind==='p'?f.name:f.title,120);
   const price=priceText(f,kind);
+  const numericPrice=kind==='p'?amount(f.price):null;
+  const priceCurrency=kind==='p'&&['IQD','USD'].includes(String(f.currency??'').toUpperCase())?String(f.currency).toUpperCase():null;
   if(!title||price===null) return {status:404};
   const thumb = kind==='p'
     ? value(body.fields.attributes?.mapValue?.fields?.discoverThumbUrl)
     : f.discoverThumbUrl;
   const rawImages=[thumb,kind==='p'?f.imageUrl:null,...(Array.isArray(f.images)?f.images:[])];
   const image=rawImages.map(u=>imageSource(u,project,kind,id)).find(Boolean);
-  return {status:200,title,price,description:publicText(f.description,360),city:governorate(f.city),image};
+  return {status:200,title,price,numericPrice,priceCurrency,description:publicText(f.description,360),city:governorate(f.city),image};
 }
 function htmlResponse(body,status,head=false,extra={}) {
   return new Response(head?null:body,{status,headers:{...headers,'content-type':'text/html; charset=utf-8','content-security-policy':CSP,...extra}});
@@ -138,7 +140,8 @@ function landing(result,kind,id,head,origin=SITE) {
   const title=result.title+' | لُگطة';
   const summary=[result.price,result.city,result.description].filter(Boolean).join(' · ');
   const image=canonical+'/image';
-  const meta=`<title>${esc(title)}</title><meta name="description" content="${esc(summary)}"><link rel="canonical" href="${canonical}"><meta property="og:type" content="website"><meta property="og:site_name" content="لُگطة"><meta property="og:locale" content="ar_IQ"><meta property="og:url" content="${canonical}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(summary)}">${result.image?`<meta property="og:image" content="${image}"><meta property="og:image:secure_url" content="${image}"><meta property="og:image:alt" content="${esc(result.title)}"><meta name="twitter:card" content="summary_large_image">`:''}`;
+  const ld={'@context':'https://schema.org','@type':kind==='p'?'Product':'Service',name:result.title,description:result.description||summary,url:canonical,...(result.image?{image:canonical+'/image'}:{}),...(result.numericPrice!==null&&result.priceCurrency?{offers:{'@type':'Offer',price:result.numericPrice,priceCurrency:result.priceCurrency,availability:'https://schema.org/InStock',url:canonical}}:{}),...(result.city?{areaServed:{'@type':'City',name:result.city}}:{})};
+  const meta=`<title>${esc(title)}</title><meta name="description" content="${esc(summary)}"><link rel="canonical" href="${canonical}"><meta name="robots" content="index,follow"><script type="application/ld+json">${JSON.stringify(ld).replace(/</g,'\\u003c')}</script><meta property="og:type" content="${kind==='p'?'product':'website'}"><meta property="og:site_name" content="لُگطة"><meta property="og:locale" content="ar_IQ"><meta property="og:url" content="${canonical}"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(summary)}">${result.image?`<meta property="og:image" content="${image}"><meta property="og:image:secure_url" content="${image}"><meta property="og:image:alt" content="${esc(result.title)}"><meta name="twitter:card" content="summary_large_image">`:'<meta name="twitter:card" content="summary">'}<meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(summary)}">`;
   // Render the same-origin image route; the user never sees storage tokens, paths or UIDs.
   const body=`<article class="card">${result.image?`<img class="hero" src="${path}/image" alt="${esc(result.title)}">`:'<div class="hero" style="display:grid;place-items:center">الصورة غير متوفرة</div>'}<div class="body"><span class="tag">${kind==='p'?'منتج':'خدمة'}</span><h1>${esc(result.title)}</h1><p class="price">${esc(result.price)}</p><p class="hint">المدينة: ${esc(result.city||'غير محددة')}</p><p class="description">${esc(result.description||'لا يوجد وصف إضافي')}</p><a class="btn primary" href="nbamarkt://${kind==='p'?'product':'service'}/${id}">افتح في التطبيق</a><a class="btn" href="${PLAY}">حمّل التطبيق من Google Play</a><p class="note">إذا كنت داخل فيسبوك ولم يفتح التطبيق، افتح الرابط في متصفح الهاتف ثم جرّب الزر مرة أخرى.</p><a class="home" href="${APP_HOME}">العودة إلى الرئيسية</a></div></article>`;
   return htmlResponse(wrap(meta,body),200,head);
@@ -170,12 +173,57 @@ function assetlinks(env,head) {
   const body=JSON.stringify([{relation:['delegate_permission/common.handle_all_urls'],target:{namespace:'android_app',package_name:PACKAGE,sha256_cert_fingerprints:[sha]}}]);
   return new Response(head?null:body,{headers:{...headers,'content-type':'application/json; charset=utf-8'}});
 }
+
+// Dynamic sitemap: only public fields (title/expiry/stock) are read, with the
+// same fail-closed rules as listing pages. Bounded pages per collection.
+async function sitemap(env,fetcher,now,head){
+  const project=env.LOQTA_FIREBASE_PROJECT;
+  if(typeof project!=='string'||!PROJECT.test(project)) return new Response(null,{status:503,headers});
+  const urls=[{loc:SITE+'/',priority:'1.0'}];
+  for(const [kind,collection,titleField] of [['p','products','name'],['s','services','title']]){
+    let pageToken='';
+    for(let page=0;page<10;page++){
+      const url=new URL('https://firestore.googleapis.com/v1/projects/'+project+'/databases/(default)/documents/'+collection);
+      url.searchParams.set('pageSize','300');
+      for(const f of [titleField,'expiresAt','isInStock']) url.searchParams.append('mask.fieldPaths',f);
+      if(pageToken) url.searchParams.set('pageToken',pageToken);
+      let body;
+      try{
+        const r=await fetcher(url.href,{redirect:'error',headers:{accept:'application/json'},signal:AbortSignal.timeout(6000)});
+        if(!r.ok) return new Response(null,{status:503,headers});
+        body=await r.json();
+      }catch{return new Response(null,{status:503,headers});}
+      for(const doc of body.documents??[]){
+        const id=String(doc.name??'').split('/').pop();
+        if(!ID.test(id)) continue;
+        const f=Object.fromEntries(Object.entries(doc.fields??{}).map(([k,v])=>[k,value(v)]));
+        if(typeof f[titleField]!=='string'||!f[titleField].trim()||f.isInStock===false) continue;
+        if(f.expiresAt!==undefined&&f.expiresAt!==null){
+          const expiry=Date.parse(f.expiresAt);
+          if(!Number.isFinite(expiry)||expiry<=now) continue;
+        }
+        const lastmod=/^\d{4}-\d{2}-\d{2}T/.test(doc.updateTime??'')?`<lastmod>${esc(doc.updateTime.slice(0,10))}</lastmod>`:'';
+        urls.push({loc:`${SITE}/${kind}/${id}`,lastmod,priority:'0.8'});
+      }
+      pageToken=body.nextPageToken??'';
+      if(!pageToken) break;
+    }
+  }
+  const xml='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    +urls.map(u=>`<url><loc>${esc(u.loc)}</loc>${u.lastmod??''}<priority>${u.priority}</priority></url>`).join('\n')
+    +'\n</urlset>\n';
+  return new Response(head?null:xml,{headers:{...headers,'cache-control':'public, max-age=3600','content-type':'application/xml; charset=utf-8'}});
+}
+const robotsTxt='User-agent: *\nAllow: /\nDisallow: /p/*/image\nDisallow: /s/*/image\n\nSitemap: '+SITE+'/sitemap.xml\n';
+
 export async function handle(request,env={},fetcher=globalThis.fetch,now=Date.now()) {
   const head=request.method==='HEAD';
   if(!head&&request.method!=='GET') return new Response(null,{status:405,headers:{...headers,allow:'GET, HEAD'}});
   const reqUrl=new URL(request.url);
   const path=reqUrl.pathname;
   if(path==='/.well-known/assetlinks.json') return assetlinks(env,head);
+  if(path==='/sitemap.xml') return sitemap(env,fetcher,now,head);
+  if(path==='/robots.txt') return new Response(head?null:robotsTxt,{headers:{...headers,'cache-control':'public, max-age=86400','content-type':'text/plain; charset=utf-8'}});
   const match=path.match(/^\/(p|s)\/([A-Za-z0-9_-]{1,128})(\/image)?$/);
   if(!match||!ID.test(match[2])) return landing({status:404},'p','invalid',head);
   const [,kind,id,img]=match;

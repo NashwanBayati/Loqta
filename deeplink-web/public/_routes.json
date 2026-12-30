@@ -1,1 +1,1 @@
-{"version":1,"include":["/p/*","/s/*","/.well-known/assetlinks.json"],"exclude":[]}
+{"version":1,"include":["/p/*","/s/*","/.well-known/assetlinks.json","/sitemap.xml","/robots.txt"],"exclude":[]}

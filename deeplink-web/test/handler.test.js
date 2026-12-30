@@ -120,3 +120,41 @@ test('legacy decimal-comma price is not mistaken for dollars or rounded',async()
  const html=await (await call('/p/'+id,fake({...product,price:str('10,5')}))).text();
  assert.ok(html.includes('دينار عراقي'));assert.ok(html.includes(new Intl.NumberFormat('ar-IQ',{maximumFractionDigits:2}).format(10.5)));
 });
+
+test('product page carries JSON-LD Product with offer and twitter meta',async()=>{
+  const r=await call('/p/'+id,fake(product));
+  const html=await r.text();
+  assert.ok(html.includes('application/ld+json'));
+  assert.ok(html.includes('"@type":"Product"'));
+  assert.ok(html.includes('"price":1200000'));
+  assert.ok(html.includes('"priceCurrency":"IQD"'));
+  assert.ok(html.includes('twitter:title'));
+  assert.ok(html.includes('og:type" content="product"'));
+  assert.ok(!html.includes('<script>alert'));
+});
+test('sitemap lists only public active listings plus homepage',async()=>{
+  const doc=(kind,docId,fields)=>({name:`projects/loqta-test-public/databases/(default)/documents/${kind}/${docId}`,fields,updateTime:'2026-12-20T10:00:00Z'});
+  const fetcher=async(u)=>{
+    const url=new URL(u);
+    assert.ok(url.searchParams.getAll('mask.fieldPaths').every(f=>['name','title','expiresAt','isInStock'].includes(f)));
+    if(url.pathname.endsWith('/products')) return Response.json({documents:[
+      doc('products','good1',{name:str('سيارة'),expiresAt:{timestampValue:'2027-06-01T00:00:00Z'},isInStock:{booleanValue:true}}),
+      doc('products','expired1',{name:str('منتهي'),expiresAt:{timestampValue:'2026-01-01T00:00:00Z'}}),
+      doc('products','sold1',{name:str('مباع'),isInStock:{booleanValue:false}}),
+    ]});
+    return Response.json({documents:[doc('services','svc1',{title:str('خدمة')})]});
+  };
+  const r=await call('/sitemap.xml',fetcher);
+  assert.equal(r.status,200);
+  assert.match(r.headers.get('content-type'),/application\/xml/);
+  const xml=await r.text();
+  for(const s of [SITE+'/',SITE+'/p/good1',SITE+'/s/svc1','<lastmod>2026-12-20</lastmod>']) assert.ok(xml.includes(s),s);
+  for(const s of ['expired1','sold1']) assert.ok(!xml.includes(s),s);
+});
+test('robots.txt allows indexing and points at sitemap',async()=>{
+  const r=await call('/robots.txt',async()=>assert.fail('unexpected fetch'));
+  assert.equal(r.status,200);
+  const txt=await r.text();
+  assert.ok(txt.includes('Allow: /'));
+  assert.ok(txt.includes('Sitemap: '+SITE+'/sitemap.xml'));
+});

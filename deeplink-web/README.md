@@ -89,6 +89,12 @@ Cloudflare publication, Google Play upload or iOS upload are part of this patch.
   migration, never invented photos or bypassed Storage rules.
 * All responses use no-store to avoid re-serving revoked records; external
   social sites may cache their previous previews independently.
+* `/sitemap.xml`: dynamic sitemap (homepage + active public products/services,
+  same fail-closed expiry/stock rules, public fields only, bounded paging).
+  `/robots.txt`: allows indexing, excludes listing image proxies, points to
+  the sitemap. Listing pages carry JSON-LD Product/Service with offer price
+  and Twitter Card meta; `web/index.html` carries Arabic title/description,
+  canonical, Open Graph and WebSite/MobileApplication JSON-LD.
 * Native route accepts strict host/id, Facebook tracking query parameters,
   legacy custom scheme and both listing types; it resolves the original
   details page using a server-only fetch and gives a clear unavailable/

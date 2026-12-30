@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /p/*/image
+Disallow: /s/*/image
+
+Sitemap: https://loqta-site.pages.dev/sitemap.xml
