@@ -16,12 +16,14 @@ class ProductService extends ChangeNotifier {
   List<Product> _sellerProducts = [];
   bool _isLoading = false;
   String? _errorMessage;
+  ImagePreparationException? _imagePreparationError;
 
   // Getters
   List<Product> get products => _products;
   List<Product> get sellerProducts => _sellerProducts;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+  ImagePreparationException? get imagePreparationError => _imagePreparationError;
 
   // ============== PUBLIC METHODS ==============
 
@@ -49,6 +51,7 @@ class ProductService extends ChangeNotifier {
   }) async {
     _setLoading(true);
     _errorMessage = null;
+    _imagePreparationError = null;
 
     try {
       // Validate inputs
@@ -63,14 +66,14 @@ class ProductService extends ChangeNotifier {
       final productId = _firestore.collection('products').doc().id;
 
       // Upload at most two originals concurrently, retaining the selected order.
-      // Web picker output already serves as the thumbnail without a duplicate upload.
+      // Generate independently compressed thumbnails on every platform.
       final photoPaths = images.isNotEmpty ? images : [imageUrl];
       if (sellerId.isEmpty || !photoPaths.any((path) => path.trim().isNotEmpty)) {
         throw Exception('اختر صورة واحدة على الأقل');
       }
       final photos = await uploadListingPhotos(
         paths: photoPaths,
-        reuseCoverForThumbnail: kIsWeb,
+        reuseCoverForThumbnail: false,
         uploadOriginal: (path, i) => _uploadImageToStorage(
           localPath: path,
           storagePath: 'products/$sellerId/$productId/product_${productId}_$i.jpg',
@@ -178,6 +181,7 @@ class ProductService extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
+      if (e is ImagePreparationException) _imagePreparationError = e;
       _errorMessage = e.toString().replaceFirst('Exception: ', '');
       debugPrint('[PRODUCT] Upload error: $e');
       return false;
@@ -212,6 +216,8 @@ class ProductService extends ChangeNotifier {
       return downloadUrl;
     } on FirebaseException catch (e) {
       throw Exception(_mapStorageExceptionToMessage(e));
+    } on ImagePreparationException {
+      rethrow;
     } catch (e) {
       throw Exception('خطأ في رفع الصورة: $e');
     }

@@ -120,11 +120,11 @@ class _SimpleServiceFormState extends State<SimpleServiceForm> {
       final List<XFile> images;
       if (camera) {
         final image = await _picker.pickImage(source: ImageSource.camera,
-          maxWidth: 1024, maxHeight: 1024, imageQuality: 80);
+          maxWidth: 1600, maxHeight: 1600, imageQuality: 100);
         images = image == null ? [] : [image];
       } else {
         images = await _picker.pickMultiImage(
-          maxWidth: 1024, maxHeight: 1024, imageQuality: 80);
+          maxWidth: 1600, maxHeight: 1600, imageQuality: 100);
       }
       if (!mounted) return;
       if (images.isNotEmpty) {

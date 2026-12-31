@@ -18,6 +18,7 @@ import '../../../../core/widgets/paid_boost_confirmation.dart';
 import '../../../../core/services/coin_service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
 import '../../../../core/services/service_service.dart';
+import '../../../../core/services/image_compression_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../../core/widgets/custom_app_bar.dart';
@@ -642,12 +643,14 @@ class _ServiceDetailsPageState extends State<ServiceDetailsPage> {
               ),
             );
             return true;
-          } catch (_) {
+          } catch (e) {
             if (!mounted) return false;
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  _tr(context, 'تعذر تحديث الخدمة', 'Failed to update service'),
+                  e is ImagePreparationException
+                      ? e.message(arabic: Localizations.localeOf(context).languageCode == 'ar')
+                      : _tr(context, 'تعذر تحديث الخدمة', 'Failed to update service'),
                 ),
               ),
             );

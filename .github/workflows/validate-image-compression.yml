@@ -1,0 +1,25 @@
+name: Validate image upload codec (no deployment)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'test/image_compression_service_test.dart'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/validate-image-compression.yml'
+permissions:
+  contents: read
+jobs:
+  photo-codec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.38.10'
+      - run: flutter pub get
+      - run: flutter test -r expanded test/image_compression_service_test.dart test/listing_photo_upload_test.dart
+      - run: flutter test -r expanded --platform chrome test/image_compression_service_test.dart

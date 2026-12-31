@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/services/service_service.dart';
+import '../../../../core/services/image_compression_service.dart';
 import '../../../../core/services/enhanced_auth_service.dart';
 import '../widgets/simple_service_form.dart';
 
@@ -53,8 +54,10 @@ class ServicesPage extends StatelessWidget {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                _tr(context, 'تعذر حفظ الخدمة. حاول مرة أخرى.',
-                    'Failed to save service. Please try again.'),
+                e is ImagePreparationException
+                    ? e.message(arabic: _isArabic(context))
+                    : _tr(context, 'تعذر حفظ الخدمة. حاول مرة أخرى.',
+                        'Failed to save service. Please try again.'),
               ),
             ),
           );

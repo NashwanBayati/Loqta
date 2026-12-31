@@ -10,6 +10,7 @@ import 'package:nba_markt/core/models/user.dart';
 import 'package:nba_markt/core/services/coin_service.dart';
 import 'package:nba_markt/core/services/enhanced_auth_service.dart';
 import 'package:nba_markt/core/services/product_service.dart';
+import 'package:nba_markt/core/services/image_compression_service.dart';
 import 'package:nba_markt/core/widgets/publish_wizard.dart';
 import 'package:nba_markt/features/product/presentation/pages/product_upload_page.dart';
 import 'package:provider/provider.dart';
@@ -34,6 +35,7 @@ class _TestProducts extends ChangeNotifier implements ProductService {
   Map<String, Object?>? payload;
   @override bool get isLoading => false;
   @override String? get errorMessage => null;
+  @override ImagePreparationException? get imagePreparationError => null;
   @override Future<void> fetchProducts({String? category,String? searchQuery}) async { refreshes++; }
   @override Future<bool> uploadProduct({required String name, required String description, required double price,
     required String imageUrl, required List<String> images, required String category, required String sellerId,

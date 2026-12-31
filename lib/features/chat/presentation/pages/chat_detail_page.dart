@@ -298,7 +298,7 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
     try {
       if (!_isSameSignedInUser) return;
       final pickedFile =
-          await picker.pickImage(source: ImageSource.gallery, imageQuality: 80,
+          await picker.pickImage(source: ImageSource.gallery, imageQuality: 100,
               maxWidth: 1600, maxHeight: 1600);
       if (pickedFile != null && mounted && _isSameSignedInUser) {
         // A bearer download URL bypasses Storage access rules. Persist only
@@ -306,9 +306,8 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
         final random = Random.secure();
         final nonce = List.generate(16, (_) => random.nextInt(256)
             .toRadixString(16).padLeft(2, '0')).join();
-        final prepared = await ImageCompressionService.prepareForUpload(
-          pickedFile.path, tempTag: 'chat_image');
-        if (prepared.bytes.length > 10 * 1024 * 1024 ||
+        final prepared = await ImageCompressionService.preparePickedImage(pickedFile);
+        if (prepared.bytes.length > ImageCompressionService.targetUploadBytes ||
             !mounted || !_isSameSignedInUser) {
           throw StateError('Image or session unavailable.');
         }
@@ -327,7 +326,10 @@ class _ChatDetailPageState extends State<ChatDetailPage> {
         _notice(_tr('تم إرسال الصورة!', 'Photo sent.'));
       }
     } catch (e) {
-      _notice(_tr('تعذر إرسال الصورة.', 'Could not send photo.'));
+      if (!mounted) return;
+      _notice(e is ImagePreparationException
+          ? e.message(arabic: Localizations.localeOf(context).languageCode == 'ar')
+          : _tr('تعذر إرسال الصورة.', 'Could not send photo.'));
     }
   }
 

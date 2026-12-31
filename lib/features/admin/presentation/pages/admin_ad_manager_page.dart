@@ -2,10 +2,10 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/models/admin_ad.dart';
+import '../../../../core/services/image_compression_service.dart';
 import '../../../../core/theme/app_text_styles.dart';
 
 String _adText(BuildContext context, String ar, String en) =>
@@ -185,7 +185,6 @@ class _AdminAdFormPage extends StatefulWidget {
 }
 
 class _AdminAdFormPageState extends State<_AdminAdFormPage> {
-  static const int _targetImageBytes = 100 * 1024;
   final _formKey = GlobalKey<FormState>();
   final _titleCtrl = TextEditingController();
   final _subtitleCtrl = TextEditingController();
@@ -196,6 +195,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
   String _chatUserAvatar = '';
   bool _active = true;
   bool _saving = false;
+  bool _pickingImage = false;
   Uint8List? _newImageBytes;
   String? _existingImageUrl;
 
@@ -226,73 +226,41 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
   }
 
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final xfile = await picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 1200,
-      maxHeight: 600,
-      imageQuality: 85,
-    );
-    if (xfile != null) {
-      final originalBytes = await xfile.readAsBytes();
-      final bytes = await _compressToTargetSize(originalBytes);
-      if (bytes.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(_adText(context, 'تعذرت قراءة الصورة', 'Could not read the image'))),
-          );
-        }
-        return;
-      }
-      setState(() => _newImageBytes = bytes);
-
-      if (mounted) {
-        final kb = (bytes.lengthInBytes / 1024).toStringAsFixed(0);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_adText(context, 'حجم الصورة بعد الضغط: ${kb} كيلوبايت', 'Compressed image: ${kb} KB'))),
-        );
-      }
-    }
-  }
-
-  Future<Uint8List> _compressToTargetSize(Uint8List inputBytes) async {
-    if (inputBytes.lengthInBytes <= _targetImageBytes) {
-      return inputBytes;
-    }
-
-    Uint8List current = inputBytes;
-    int quality = 85;
-
-    // First pass: lower JPEG quality step-by-step.
-    while (quality >= 35 && current.lengthInBytes > _targetImageBytes) {
-      final compressed = await FlutterImageCompress.compressWithList(
-        current,
-        quality: quality,
-        format: CompressFormat.jpeg,
+    if (_saving || _pickingImage) return;
+    setState(() => _pickingImage = true);
+    try {
+      final xfile = await ImagePicker().pickImage(
+        source: ImageSource.gallery, maxWidth: 1600, maxHeight: 1600,
+        imageQuality: 100,
       );
-      if (compressed.isEmpty) break;
-      current = Uint8List.fromList(compressed);
-      quality -= 10;
-    }
-
-    // Second pass: if still large, resize and compress further.
-    if (current.lengthInBytes > _targetImageBytes) {
-      final resized = await FlutterImageCompress.compressWithList(
-        inputBytes,
-        minWidth: 900,
-        minHeight: 450,
-        quality: 60,
-        format: CompressFormat.jpeg,
+      if (xfile == null || !mounted) return;
+      final prepared = await ImageCompressionService.preparePickedImage(
+        xfile, kind: UploadImageKind.ad,
       );
-      if (resized.isNotEmpty) {
-        current = Uint8List.fromList(resized);
-      }
+      if (!mounted) return;
+      setState(() => _newImageBytes = prepared.bytes);
+      final before = (prepared.originalSizeBytes / 1024).toStringAsFixed(0);
+      final after = (prepared.uploadSizeBytes / 1024).toStringAsFixed(0);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _adText(context, 'حجم الصورة: $before ← $after كيلوبايت',
+            'Selected image: $before KB → $after KB'),
+      )));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        e is ImagePreparationException
+            ? e.message(arabic: Localizations.localeOf(context).languageCode == 'ar')
+            : _adText(context, 'تعذرت قراءة الصورة', 'Could not read the image'),
+      )));
+    } finally {
+      if (mounted) setState(() => _pickingImage = false);
     }
-
-    return current;
   }
 
   Future<String?> _uploadImage(Uint8List bytes) async {
+    if (bytes.length > ImageCompressionService.targetAdBytes) {
+      throw const ImagePreparationException(ImagePreparationFailure.cannotCompress);
+    }
     final ref = FirebaseStorage.instance.ref().child(
         'admin_ads/${DateTime.now().millisecondsSinceEpoch}.jpg');
     await ref.putData(
@@ -303,6 +271,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
   }
 
   Future<void> _save() async {
+    if (_pickingImage || _saving) return;
     if (!_formKey.currentState!.validate()) return;
     if (_chatUserId.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -397,7 +366,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
       appBar: AppBar(
         title: Text(isNew ? _adText(context, 'إعلان جديد', 'New ad') : _adText(context, 'تعديل الإعلان', 'Edit ad')),
         actions: [
-          if (_saving)
+          if (_saving || _pickingImage)
             const Padding(
               padding: EdgeInsets.all(16),
               child: SizedBox(
@@ -421,7 +390,7 @@ class _AdminAdFormPageState extends State<_AdminAdFormPage> {
           children: [
             // Image Picker
             GestureDetector(
-              onTap: _pickImage,
+              onTap: (_saving || _pickingImage) ? null : _pickImage,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: _newImageBytes != null

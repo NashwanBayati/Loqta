@@ -1,7 +1,7 @@
 /// Upload a small listing photo set concurrently but preserve cover/order.
-/// Web picker bytes are already resized; a second "thumbnail" upload of
-/// those identical bytes is unnecessary. A native thumbnail is optional:
-/// a working original cover is a truthful fallback if thumbnail creation fails.
+/// Create an independently compressed thumbnail on native and web.
+/// The already compressed original cover is an optional presentation fallback
+/// if thumbnail creation fails; it is not uploaded again.
 class ListingPhotoUpload {
   const ListingPhotoUpload(this.urls, this.thumbnailUrl);
   final List<String> urls;
