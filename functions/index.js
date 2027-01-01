@@ -197,7 +197,7 @@ exports.cancelAccountDeletionRequest = functions.https.onCall(async (data, conte
 });
 
 exports.processPendingAccountDeletions = functions.pubsub
-  .schedule('0 2 * * *')
+  .schedule('0 2 1 * *')
   .timeZone('Asia/Baghdad')
   .onRun(async () => {
     const usersRef = admin.firestore().collection('users');
@@ -432,9 +432,9 @@ exports.sendEveningReminderNotification = functions.pubsub
     return sendBroadcastNotification({ title: pick.title, body: pick.body, type: 'promo_evening' });
   });
 
-// ─── Every Monday 12:00 – Seller Motivation Notification ───────────────────
+// ─── Monthly, 1st 12:00 – Seller Motivation Notification ──────────────────
 exports.sendWeeklySellerNotification = functions.pubsub
-  .schedule('0 12 * * 1')
+  .schedule('0 12 1 * *')
   .timeZone('Asia/Baghdad')
   .onRun(async () => {
     const messages = [
@@ -451,16 +451,16 @@ exports.sendWeeklySellerNotification = functions.pubsub
 // a historical client wrote an expired retention marker. Personal archives
 // are independent; only explicit, authorized account deletion removes data.
 exports.cleanupDeletedListingChats = functions.pubsub
-  .schedule('0 3 * * *')
+  .schedule('0 3 1 * *')
   .timeZone('Asia/Baghdad')
   .onRun(async () => {
     functions.logger.info('Shared chat history retained; automatic listing chat deletion is disabled.');
     return null;
   });
 
-// ─── Daily 09:00 – Expiring Products Notification (personal per seller) ────
+// ─── Every Monday 09:00 – Expiring Products Notification (per seller) ────
 exports.sendExpiringProductsNotifications = functions.pubsub
-  .schedule('0 9 * * *')
+  .schedule('0 9 * * 1')
   .timeZone('Asia/Baghdad')
   .onRun(async () => {
     const now = admin.firestore.Timestamp.now();
